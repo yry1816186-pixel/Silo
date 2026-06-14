@@ -1,0 +1,74 @@
+site_name: 思路 Silo 文档
+site_description: 本地优先的智能事务助手
+site_url: https://silo-assistant.github.io/silo
+repo_url: https://github.com/silo-assistant/silo
+repo_name: silo-assistant/silo
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  language: zh
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+  palette:
+    - scheme: slate
+      primary: indigo
+      toggle:
+        icon: material/weather-night
+        name: 暗色模式
+    - scheme: default
+      primary: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: 亮色模式
+  font:
+    text: Noto Sans SC
+    code: JetBrains Mono
+
+nav:
+  - 首页: index.md
+  - 快速开始: getting-started.md
+  - 架构设计: architecture.md
+  - LLM 提供方: llm-providers.md
+  - 数据源:
+      - 概述: data-sources/index.md
+      - 聊天客户端: data-sources/wechat.md
+      - 手动导入: data-sources/manual.md
+  - 故障排查: troubleshooting.md
+  - 法律说明: legal.md
+
+markdown_extensions:
+  - admonition
+  - codehilite:
+      guess_lang: false
+  - toc:
+      permalink: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - attr_list
+  - md_in_html
+
+plugins:
+  - search:
+      lang:
+        - ja
+        - en
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/silo-assistant/silo
+
+copyright: Copyright &copy; 2026 思路 Silo Contributors (AGPL-3.0)
