@@ -33,10 +33,21 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+# 仓库坐标 (单一真相源, 全项目统一引用)
+# F3: 修复 README (silo-assistant/silo) 与 installer/silo.iss (yry1816186-pixel/Silo)
+# 的 URL 不一致。这里定为真实开源仓库; README/CI/打包脚本都应与此一致。
+GITHUB_REPO = "yry1816186-pixel/Silo"
+GITHUB_REPO_URL = f"https://github.com/{GITHUB_REPO}"
+
 # Manifest URL (release.yml 产出的 latest.yml + latest.sig)
-MANIFEST_BASE = "https://github.com/silo-assistant/silo/releases/download/latest"
+MANIFEST_BASE = f"{GITHUB_REPO_URL}/releases/download/latest"
 MANIFEST_URL = f"{MANIFEST_BASE}/latest.yml"
 MANIFEST_SIG_URL = f"{MANIFEST_BASE}/latest.sig"
+
+# Ed25519 公钥 (base64, 32 字节)。发布时由 release workflow 用对应私钥签名 latest.yml,
+# 并把公钥粘贴到这里。留空则验签走宽松分支 (需 SILO_UPDATE_ALLOW_UNSIGNED=1)。
+# 生成方法: python -c "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; import base64; k=Ed25519PrivateKey.generate(); print('priv:', base64.b64encode(k.private_bytes(...))); print('pub:', base64.b64encode(k.public_key().public_bytes(...)))"
+DEFAULT_PUBLIC_KEY_B64 = os.environ.get("SILO_UPDATE_PUBLIC_KEY", "")
 
 # 下载目录
 DOWNLOAD_DIR = Path(tempfile.gettempdir()) / "silo-updates"
@@ -123,20 +134,30 @@ def _parse_manifest(content: str) -> UpdateInfo | None:
 
 
 def _verify_signature(manifest_content: bytes, sig_b64: str, public_key_b64: str | None) -> bool:
-    """Ed25519 验签 (best-effort, 失败则警告但不阻断)。
+    """Ed25519 验签。
 
-    公钥从环境变量 ``SILO_UPDATE_PUBLIC_KEY`` 读取 (base64); 缺失则跳过验签
-    (开发环境友好, 生产应在打包时嵌入公钥)。
+    F3 修复: v2 默认宽松 (返回 True), 等于关闭了签名校验 —— README 的 Ed25519
+    承诺形同虚设。v3 改为严格:
+    - 公钥缺失: 仅当显式设置 ``SILO_UPDATE_ALLOW_UNSIGNED=1`` 时放行并告警;
+      否则视为校验失败 (生产安全默认)。
+    - 公钥存在但验签失败: 返回 False (manifest 被篡改)。
+
+    公钥来源优先级: 环境变量 ``SILO_UPDATE_PUBLIC_KEY`` > 内嵌默认 (见
+    :data:`DEFAULT_PUBLIC_KEY_B64`, 由 release workflow 注入)。
     """
-    if not public_key_b64 or not sig_b64:
-        log.warning("更新签名校验跳过: 未配置公钥或签名")
-        return True  # 宽松模式 (开发环境)
+    key = public_key_b64 or DEFAULT_PUBLIC_KEY_B64
+    if not key or not sig_b64:
+        if os.environ.get("SILO_UPDATE_ALLOW_UNSIGNED") == "1":
+            log.warning("更新签名校验跳过 (SILO_UPDATE_ALLOW_UNSIGNED=1, 仅开发用)")
+            return True
+        log.warning("更新签名校验失败: 未配置公钥或签名 (设置 SILO_UPDATE_ALLOW_UNSIGNED=1 可放行)")
+        return False
     try:
         import base64
 
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-        pub_bytes = base64.b64decode(public_key_b64)
+        pub_bytes = base64.b64decode(key)
         sig_bytes = base64.b64decode(sig_b64)
         pub = Ed25519PublicKey.from_public_bytes(pub_bytes)
         pub.verify(sig_bytes, manifest_content)
@@ -178,18 +199,22 @@ def check_for_updates(
             result.error = "manifest 解析失败"
             return result
 
-        # 验签 (best-effort)
-        public_key = os.environ.get("SILO_UPDATE_PUBLIC_KEY")
-        if public_key:
-            try:
-                sig_req = urllib.request.Request(MANIFEST_SIG_URL)
-                with urllib.request.urlopen(sig_req, timeout=timeout) as sig_resp:
-                    sig_b64 = sig_resp.read().decode("utf-8").strip()
-                if not _verify_signature(manifest_content.encode(), sig_b64, public_key):
-                    result.error = "manifest 签名校验失败"
-                    return result
-            except Exception:
-                log.debug("签名获取失败 (跳过验签)", exc_info=True)
+        # 验签 (F3: 始终尝试, 不再因 env var 缺失静默跳过)
+        public_key = os.environ.get("SILO_UPDATE_PUBLIC_KEY") or DEFAULT_PUBLIC_KEY_B64
+        try:
+            sig_req = urllib.request.Request(MANIFEST_SIG_URL)
+            with urllib.request.urlopen(sig_req, timeout=timeout) as sig_resp:
+                sig_b64 = sig_resp.read().decode("utf-8").strip()
+            if not _verify_signature(manifest_content.encode(), sig_b64, public_key):
+                result.error = "manifest 签名校验失败"
+                return result
+        except Exception:
+            # 签名文件本身拉不到: 走严格校验逻辑 (DEFAULT_PUBLIC_KEY_B64 空 → 失败;
+            # 除非 SILO_UPDATE_ALLOW_UNSIGNED=1)
+            log.debug("签名获取失败", exc_info=True)
+            if not _verify_signature(manifest_content.encode(), "", public_key):
+                result.error = "无法获取更新签名 (签名文件缺失或网络错误)"
+                return result
 
         result.latest = info
         result.is_newer = _compare_versions(info.version, current_version) > 0
@@ -218,7 +243,7 @@ def apply_update(info: UpdateInfo, *, timeout: int = 300) -> str:
     if url.startswith("http"):
         full_url = url
     else:
-        full_url = f"https://github.com/silo-assistant/silo/releases/download/v{info.version}/{url}"
+        full_url = f"{GITHUB_REPO_URL}/releases/download/v{info.version}/{url}"
 
     local_path = DOWNLOAD_DIR / Path(url).name
     log.info("下载更新: %s → %s", full_url, local_path)
@@ -244,23 +269,13 @@ def apply_update(info: UpdateInfo, *, timeout: int = 300) -> str:
             raise RuntimeError(msg)
         log.info("SHA256 校验通过")
 
-    UpdateInfo(
-        version=info.version,
-        released_at=info.released_at,
-        download_url=info.download_url,
-        sha256=info.sha256,
-        size=info.size,
-        notes=info.notes,
-        downloaded_path=str(local_path),
-    )
+    # F3: 原代码构造了带 downloaded_path 的 UpdateInfo 却丢弃 —— 修复: 直接返回路径
+    # (调用方只用 str 路径; UpdateInfo.downloaded_path 供将来扩展)
     return str(local_path)
 
 
 def prompt_and_apply(info: UpdateInfo) -> str | None:
     """交互式: 确认后下载更新。返回下载路径或 None。"""
-
-    if info.notes:
-        pass
     try:
         ans = input("\n立即下载并安装? [y/N] ").strip().lower()
     except (EOFError, KeyboardInterrupt):

@@ -86,6 +86,12 @@ class LLMConfig(BaseModel):
     # 是否已确认数据出本机 (启用云端时强制要求)
     cloud_confirmed: bool = False
 
+    # PII 脱敏 (仅云端生效, 本地永不脱敏)
+    pii_redaction: bool = True
+    # 预算上限 (防超支)
+    daily_token_limit: int = Field(2_000_000, ge=10_000, le=100_000_000)
+    daily_cost_limit_yuan: float = Field(10.0, ge=0.0, le=10_000.0)
+
     @property
     def is_local(self) -> bool:
         """是否本地推理 (隐私安全)。"""
@@ -146,6 +152,9 @@ class UIConfig(BaseModel):
     show_count_in_title: bool = True
     minimize_to_tray: bool = True
     start_minimized: bool = False
+    # F6: 免打扰时段 (空 = 不启用; "HH:MM-HH:MM", 可跨午夜)
+    quiet_hours: str = ""
+    quiet_hours_allow_urgent: bool = False
 
     @field_validator("pin_to_corner")
     @classmethod
@@ -170,6 +179,29 @@ class AnalysisConfig(BaseModel):
     # 重要度门槛 (与 importance.py 保持一致)
     chat_analyze_threshold: float = Field(10.0, ge=0.0, le=100.0)
     msg_analyze_threshold: float = Field(25.0, ge=0.0, le=100.0)
+
+
+class WeChatCompanionConfig(BaseModel):
+    """微信 ↔ Silo 联动启动配置。
+
+    满足两类用户场景:
+    - "我启动 Silo 时自动把微信也带起来" (``launch_wechat_with_silo``)
+    - "微信启动时自动把 Silo 也带起来"   (``launch_silo_with_wechat``)
+    后者通过注册表 Run 键 + 进程监控实现 (Windows)。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 启动 Silo 时, 自动拉起微信 (即使微信没在运行)
+    launch_wechat_with_silo: bool = True
+    # 启动微信时, 自动拉起 Silo (Windows: 注册表 Run 键监控 Weixin.exe 启动)
+    launch_silo_with_wechat: bool = False
+    # 微信可执行文件路径 (空 = 自动发现)
+    wechat_exe_path: str = ""
+    # 微信退出时, 是否同步退出 Silo (默认 False: Silo 继续常驻)
+    quit_silo_when_wechat_exits: bool = False
+    # 拉起微信后等待就绪秒数 (用于 Silo 启动微信场景)
+    wechat_ready_timeout_seconds: int = Field(60, ge=5, le=300)
 
 
 class DataSourceEntry(BaseModel):
@@ -222,6 +254,7 @@ class SiloSettings(BaseSettings):
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
     ui: UIConfig = Field(default_factory=UIConfig)
     analysis: AnalysisConfig = Field(default_factory=AnalysisConfig)
+    wechat_companion: WeChatCompanionConfig = Field(default_factory=WeChatCompanionConfig)
 
     # 数据源实例 (多后端可并存)
     datasources: list[DataSourceEntry] = Field(default_factory=list)
@@ -412,6 +445,7 @@ __all__ = [
     "SiloSettings",
     "ThemeName",
     "UIConfig",
+    "WeChatCompanionConfig",
     "iter_flat",
     "load_settings",
     "save_settings",

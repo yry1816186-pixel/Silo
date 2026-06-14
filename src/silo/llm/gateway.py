@@ -413,10 +413,32 @@ def create_gateway(
     budget: TokenBudget | None = None,
     gateway_config: GatewayConfig | None = None,
 ) -> LLMGateway:
-    """便捷工厂: 从 :class:`LLMConfig` 构造完整 Gateway。"""
+    """便捷工厂: 从 :class:`LLMConfig` 构造完整 Gateway。
+
+    若未显式传入 budget / gateway_config, 则从 ``config`` 上的
+    ``pii_redaction`` / ``daily_token_limit`` / ``daily_cost_limit_yuan``
+    读取 (这些字段由设置对话框写入 config.toml, 实现真正的可配置)。
+    """
     from silo.llm.provider import create_provider
 
     provider = create_provider(config)
+
+    # 从 LLMConfig 派生 gateway_config (PII 开关)
+    if gateway_config is None:
+        gateway_config = GatewayConfig(
+            enable_pii_redaction=getattr(config, "pii_redaction", True),
+        )
+
+    # 从 LLMConfig 派生 budget (token/成本上限)
+    if budget is None:
+        from silo.llm.budget import BudgetState, TokenBudget
+
+        state = BudgetState(
+            daily_limit_tokens=getattr(config, "daily_token_limit", 2_000_000),
+            daily_limit_cost_yuan=getattr(config, "daily_cost_limit_yuan", 10.0),
+        )
+        budget = TokenBudget(state=state)
+
     return LLMGateway(
         provider=provider,
         config=config,

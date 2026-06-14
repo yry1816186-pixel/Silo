@@ -99,6 +99,8 @@ class MainWindow(QMainWindow):
         # 跨线程信号中转 (在主线程构造, 后台线程通过它 forward)
         self._refresh_relay = _SignalRelay()
         self._refresh_relay.relayed.connect(self._on_refresh_finished_main)
+        # F4: 状态消息停留截止时间戳 (monotonic); 倒计时定时器在它之前不覆盖状态文案
+        self._status_until: float = 0.0
         self._build_ui()
         self._apply_theme()
         self._refresh_display()
@@ -201,13 +203,25 @@ class MainWindow(QMainWindow):
                 if new_settings is not None:
                     save_settings(new_settings)
                     log.info("配置已保存")
-                    # 提示用户重启生效 (热重载复杂, 留给后续)
+                    # F4: 热重载 —— 通知事件总线, 让调度器/分析器等订阅者即时生效
+                    try:
+                        from silo.core.events import EventType, get_event_bus
+
+                        get_event_bus().publish(EventType.CONFIG_CHANGED, source="settings_dialog")
+                    except Exception:
+                        log.debug("CONFIG_CHANGED 事件发布失败", exc_info=True)
+                    # 即时应用可热重载项: 主题
+                    self.theme_name = ThemeName(str(new_settings.ui.theme))
+                    self.palette = get_palette(self.theme_name)
+                    self._apply_theme()
+                    self._refresh_display()
                     from PySide6.QtWidgets import QMessageBox
 
                     QMessageBox.information(
                         self,
                         "设置已保存",
-                        "配置已保存。部分更改需要重启 Silo 才能生效。",
+                        "配置已保存并即时生效。"
+                        "(LLM provider / 数据源变更如未立即生效, 请重启 Silo。)",
                     )
         except Exception:
             log.exception("打开设置对话框失败")
@@ -231,7 +245,13 @@ class MainWindow(QMainWindow):
         self.refresh_requested.emit()
 
     def _update_countdown(self) -> None:
-        """更新倒计时显示。"""
+        """更新倒计时显示 (F4: 状态消息停留期间不覆盖)。"""
+        import time
+
+        # F4: 若状态消息 (如 "+N 待办 / ✓ 已刷新") 还在停留窗口内, 不覆盖
+        if self._status_until and time.monotonic() < self._status_until:
+            return
+        self._status_until = 0.0
         cd = self.scheduler.format_countdown()
         self._cd_label.setText(f"⏱ {cd}")
 
@@ -334,7 +354,10 @@ class MainWindow(QMainWindow):
             self._cd_label.setText("⚠ 刷新失败")
         else:
             self._cd_label.setText("✓ 已刷新")
-        # 让提示停留 2s 后由 _update_countdown 恢复倒计时
+        # F4: 真正让提示停留 2s (原代码只写注释没实现, _update_countdown 每秒覆盖)
+        import time
+
+        self._status_until = time.monotonic() + 2.0
 
     # 兼容旧调用方: 仍保留公开方法名, 但内部走 relay
     def on_refresh_finished(self, result: RefreshResult) -> None:
@@ -342,12 +365,23 @@ class MainWindow(QMainWindow):
         self._refresh_relay.forward(result)
 
     def closeEvent(self, event: object) -> None:  # noqa: N802
-        """关闭事件 (R4: 支持最小化到托盘)。
+        """关闭事件 (支持最小化到托盘)。
 
-        若外层设置了 ``_minimize_to_tray_on_close = True`` (有托盘时),
-        关闭窗口 = 隐藏到托盘而非退出应用; 否则正常关闭。
+        F4: 最小化到托盘现在同时尊重:
+        1. 外层显式设置的 ``_minimize_to_tray_on_close`` (app.py 在有托盘时设)
+        2. 配置项 ``ui.minimize_to_tray`` (用户在设置里勾选)
+        任一为真且有关闭事件即隐藏到托盘。
         """
-        if getattr(self, "_minimize_to_tray_on_close", False):
+        minimize = getattr(self, "_minimize_to_tray_on_close", False)
+        if not minimize:
+            # 从配置读 (兜底: 用户开了 minimize_to_tray 即使没托盘也隐藏而非退出)
+            try:
+                from silo.core.config import load_settings
+
+                minimize = load_settings().ui.minimize_to_tray
+            except Exception:
+                log.debug("读取 minimize_to_tray 配置失败", exc_info=True)
+        if minimize:
             from PySide6.QtGui import QCloseEvent
 
             if isinstance(event, QCloseEvent):

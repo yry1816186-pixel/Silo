@@ -101,17 +101,28 @@ class DBSaltInfo:
     page1: bytes  # 第一页原始字节 (4096)
 
 
-def collect_db_salts(db_dir: str | Path) -> list[DBSaltInfo]:
+def collect_db_salts(
+    db_dir: str | Path, *, filter_name: str | None = None
+) -> list[DBSaltInfo]:
     """遍历 db_dir 收集所有 .db 文件的 salt。
 
-    跳过 -wal/-shm 副本和小于一页的文件。
+    跳过 -wal/-shm/-journal 副本和小于一页的文件。
+
+    Args:
+        db_dir: db 目录 (兼容传入单个 db 文件: 自动取其父目录)。
+        filter_name: 仅收集该文件名的 salt (用于单文件 key 验证场景)。
 
     Returns:
         :class:`DBSaltInfo` 列表。
     """
     db_dir = Path(db_dir)
+    # 兼容: 传入单个 db 文件时, 自动定位到其父目录
+    if db_dir.is_file():
+        if filter_name is None:
+            filter_name = db_dir.name
+        db_dir = db_dir.parent
     out: list[DBSaltInfo] = []
-    for path in _iter_db_files(db_dir):
+    for path in _filter_iter(db_dir, filter_name):
         try:
             if path.stat().st_size < PAGE_SZ:
                 continue
@@ -138,6 +149,16 @@ def _iter_db_files(root: Path) -> Iterator[Path]:
         if name.endswith("-wal") or name.endswith("-shm") or name.endswith("-journal"):
             continue
         yield path
+
+
+def _filter_iter(root: Path, filter_name: str | None) -> Iterator[Path]:
+    """带可选文件名过滤的 db 枚举。"""
+    if filter_name is None:
+        yield from _iter_db_files(root)
+        return
+    for path in _iter_db_files(root):
+        if path.name == filter_name:
+            yield path
 
 
 # ---------------------------------------------------------------------------

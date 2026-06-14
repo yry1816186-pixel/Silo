@@ -30,6 +30,119 @@ def cmd_run(args: argparse.Namespace) -> int:
     return run_app()
 
 
+def cmd_setup(args: argparse.Namespace) -> int:
+    """``silo setup`` — 一键自动配置微信数据源。
+
+    修复 v2 关键缺陷: CLI 注册了 ``setup`` 子命令但 ``dispatch`` 无对应分支,
+    导致 argparse 落到默认 ``cmd_run`` → 启动完整 GUI → 挂死。
+    """
+    _print_banner()
+    print("\n🔧 微信数据源自动配置\n")
+
+    from silo.datasources.wechat.auto_setup import auto_setup_wechat
+
+    # 进度回调 (CLI 实时输出)
+    def _progress(msg: str) -> None:
+        print(f"  {msg}")
+
+    db_dir_arg = getattr(args, "db_dir", None)
+    result = auto_setup_wechat(db_dir=db_dir_arg, progress=_progress)
+
+    print()
+    if not result.ok:
+        print(f"✗ 配置失败: {result.error}", file=sys.stderr)
+        print("\n💡 故障排查:", file=sys.stderr)
+        print("  1. 确认微信已安装并至少登录过一次", file=sys.stderr)
+        print("  2. 以管理员身份运行本命令 (内存提取需要)", file=sys.stderr)
+        print("  3. 微信需在前台运行 (确保 key 加载到内存)", file=sys.stderr)
+        print("  4. 或手动提取 key: python -m silo.datasources.wechat.key_extractor <db>",
+              file=sys.stderr)
+        return 1
+
+    # 把配置写入 config.toml
+    print(f"\n✅ 微信配置成功 (耗时 {result.elapsed_seconds:.1f}s)")
+    print(f"   账号目录: {result.db_dir}")
+    print(f"   密钥: {result.key_hex[:16]}... (已存 OS 密钥链)")
+    try:
+        from silo.core.config import DataSourceEntry, load_settings, save_settings
+
+        settings = load_settings()
+        # 去掉已存在的 wechat 源, 避免重复
+        settings.datasources = [
+            e for e in settings.datasources if e.backend != "wechat"
+        ]
+        settings.datasources.append(
+            DataSourceEntry(
+                backend="wechat",
+                enabled=True,
+                display_name="微信 (自动配置)",
+                db_dir=result.db_dir,
+                wxid=result.wxid,
+            )
+        )
+        if settings.first_run:
+            settings.first_run = False
+        save_settings(settings)
+        print("   ✓ 已写入 config.toml")
+    except Exception as e:
+        print(f"   ⚠ 写入配置文件失败 ({e}), 密钥已在密钥链中", file=sys.stderr)
+        print(f'     手动配置: silo config set datasources.0.backend "wechat"', file=sys.stderr)
+
+    print("\n现在运行 `silo` 即可启动。")
+    return 0
+
+
+def cmd_companion(args: argparse.Namespace) -> int:
+    """``silo companion <status|install|uninstall|on|off>`` — 微信↔Silo 联动管理。"""
+    from silo.platform import companion
+
+    sub = getattr(args, "companion_cmd", None)
+    if sub is None:
+        print("用法: silo companion {status|install|uninstall|on|off}", file=sys.stderr)
+        return 1
+
+    if sub == "status":
+        st = companion.companion_status()
+        print("=" * 44)
+        print(" 微信 ↔ Silo 联动状态")
+        print("=" * 44)
+        print(f"微信运行中:    {'是' if st['wechat_running'] else '否'}")
+        print(f"微信路径:      {st['wechat_exe'] or '(未发现)'}")
+        print(f"Silo 自启已装: {'是' if st['silo_autostart_installed'] else '否'}")
+        print(f"退出监控运行:  {'是' if st['exit_monitor_running'] else '否'}")
+        from silo.core.config import load_settings
+
+        cfg = load_settings().wechat_companion
+        print()
+        print(f"Silo 启动带起微信:     {'开' if cfg.launch_wechat_with_silo else '关'}")
+        print(f"微信启动带起 Silo:     {'开' if cfg.launch_silo_with_wechat else '关'}")
+        print(f"微信退出同步退出 Silo: {'开' if cfg.quit_silo_when_wechat_exits else '关'}")
+        return 0
+
+    if sub in {"on", "off"}:
+        from silo.core.config import load_settings, save_settings
+
+        settings = load_settings()
+        settings.wechat_companion.launch_wechat_with_silo = sub == "on"
+        save_settings(settings)
+        verb = "开启" if sub == "on" else "关闭"
+        print(f"✓ 已{verb} '启动 Silo 时带起微信'")
+        return 0
+
+    if sub == "install":
+        ok = companion.install_silo_follows_wechat()
+        print("✓ 已安装联动" if ok else "✗ 安装失败 (仅 Windows 支持)", file=sys.stderr if not ok else sys.stdout)
+        return 0 if ok else 1
+
+    if sub == "uninstall":
+        ok = companion.uninstall_silo_follows_wechat()
+        print("✓ 已卸载联动" if ok else "✗ 卸载失败")
+        return 0 if ok else 1
+
+    print(f"未知子命令: {sub}", file=sys.stderr)
+    return 1
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     """``silo init`` — 首次运行初始化向导 (R4 实现)。
 
@@ -263,6 +376,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             issues.append(f"磁盘可用空间不足 ({free_gb:.1f} GB < 1 GB)")
     except Exception as e:
         issues.append(f"磁盘检查失败: {e}")
+
+    # ---- F7: 微信联动状态 ----
+    try:
+        from silo.platform.companion import companion_status
+
+        st = companion_status()
+        print(
+            f"微信运行:    {'是' if st['wechat_running'] else '否'} "
+            f"({st['wechat_exe'] or '未发现'})"
+        )
+        print(f"联动自启:    {'已安装' if st['silo_autostart_installed'] else '未安装'}")
+    except Exception as e:
+        issues.append(f"微信联动检查失败: {e}")
 
     # ---- 依赖 ----
     try:
@@ -614,12 +740,14 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
 
 
 __all__: list[str] = [
+    "cmd_companion",
     "cmd_config",
     "cmd_data",
     "cmd_doctor",
     "cmd_init",
     "cmd_refresh",
     "cmd_run",
+    "cmd_setup",
     "cmd_status",
     "cmd_stop",
     "cmd_test",

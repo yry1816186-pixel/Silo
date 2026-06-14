@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 # =============================================================================
 [project]
 name = "silo-assistant"
-version = "2.0.0"
+version = "3.0.0"
 description = "思路 Silo — 本地优先的智能事务助手。本地 LLM 从你的聊天源增量提取待办、文件与会话摘要,桌面常驻提醒。"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -81,11 +81,11 @@ docs = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/silo-assistant/silo"
+Homepage = "https://github.com/yry1816186-pixel/Silo"
 Documentation = "https://silo-assistant.github.io/silo"
-Repository = "https://github.com/silo-assistant/silo"
-Issues = "https://github.com/silo-assistant/silo/issues"
-Changelog = "https://github.com/silo-assistant/silo/blob/main/CHANGELOG.md"
+Repository = "https://github.com/yry1816186-pixel/Silo"
+Issues = "https://github.com/yry1816186-pixel/Silo/issues"
+Changelog = "https://github.com/yry1816186-pixel/Silo/blob/main/CHANGELOG.md"
 
 [project.gui-scripts]
 silo = "silo.__main__:main"

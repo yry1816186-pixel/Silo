@@ -105,15 +105,17 @@ class WeChatDataSource(AbstractDataSource):
 
         # 1. db_dir 检查
         if not self.db_dir:
-            # R3: 尝试自动发现
+            # 尝试自动发现, 把建议放进 details 供 UI 一键采用,
+            # 但未配置本身仍是 ERROR (用户尚未确认数据源)
             from silo.datasources.wechat.discovery import suggest_db_dir
 
             suggested = suggest_db_dir()
+            details["suggested_db_dir"] = str(suggested) if suggested else None
             if suggested:
                 return HealthReport(
-                    status=HealthStatus.WARNING,
-                    message=f"未配置 db_dir, 但发现可用目录: {suggested}",
-                    details={"suggested_db_dir": str(suggested)},
+                    status=HealthStatus.ERROR,
+                    message=f"未配置 db_dir, 发现可用目录: {suggested}",
+                    details=details,
                 )
             return HealthReport(status=HealthStatus.ERROR, message="未配置 db_dir")
         if not Path(self.db_dir).is_dir():

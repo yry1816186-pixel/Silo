@@ -37,6 +37,12 @@ class ReminderConfig:
     upcoming_window_seconds: int = 3600
     #: 已过期提醒的最小间隔 (秒), 默认 4 小时 (避免反复提醒同一条)
     overdue_min_interval_seconds: int = 4 * 3600
+    # F6: 免打扰时段 (24h 制, 本地时间)。空字符串 = 不启用。
+    # 格式 "HH:MM-HH:MM", 如 "23:00-07:00" (跨午夜) 或 "12:00-14:00" (不跨)。
+    quiet_hours: str = ""
+    # F6: 免打扰时段内, 已过期的最高优先级是否仍提醒 (紧急穿透)。
+    # 默认 False: 免打扰就是免打扰; 设 True 则 critical/紧急仍提醒。
+    quiet_hours_allow_urgent: bool = False
 
 
 @dataclass(slots=True)
@@ -82,26 +88,37 @@ class ReminderService:
         now = time.time()
         self._stats.last_scan_ts = now
 
+        # F6: 免打扰时段 — 即将到期一律静音; 已过期视 quiet_hours_allow_urgent 决定
+        in_quiet = self._in_quiet_hours()
+
         upcoming_count = 0
         overdue_count = 0
 
-        # 1. 即将到期
-        try:
-            upcoming = self._repo.upcoming_due_todos(
-                within_seconds=self._config.upcoming_window_seconds, limit=20
-            )
-            for todo in upcoming:
-                if self._should_remind(todo.id, now, is_upcoming=True):
-                    self._send_upcoming(todo)
-                    self._mark_reminded(todo.id, now)
-                    upcoming_count += 1
-        except Exception:
-            log.exception("扫描即将到期待办失败")
+        # 1. 即将到期 (免打扰时段跳过)
+        if not in_quiet:
+            try:
+                upcoming = self._repo.upcoming_due_todos(
+                    within_seconds=self._config.upcoming_window_seconds, limit=20
+                )
+                for todo in upcoming:
+                    if self._should_remind(todo.id, now, is_upcoming=True):
+                        self._send_upcoming(todo)
+                        self._mark_reminded(todo.id, now)
+                        upcoming_count += 1
+            except Exception:
+                log.exception("扫描即将到期待办失败")
+        elif log.isEnabledFor(logging.DEBUG):
+            log.debug("当前为免打扰时段, 跳过即将到期提醒")
 
         # 2. 已过期 (且仍 OPEN)
         try:
             overdue = self._repo.overdue_todos(limit=20)
             for todo in overdue:
+                # F6: 免打扰时段内, 仅紧急穿透
+                if in_quiet and not (
+                    self._config.quiet_hours_allow_urgent and self._is_urgent(todo)
+                ):
+                    continue
                 if self._should_remind(todo.id, now, is_upcoming=False):
                     self._send_overdue(todo)
                     self._mark_reminded(todo.id, now)
@@ -119,6 +136,52 @@ class ReminderService:
                 overdue_count,
             )
         return upcoming_count, overdue_count
+
+    # ---- F6: 免打扰时段 ----
+
+    @staticmethod
+    def _is_urgent(todo: Todo) -> bool:
+        """是否为紧急待办 (priority 为最高两级)。"""
+        try:
+            return todo.priority.value <= 2  # P1/P2 视为紧急
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _in_quiet_hours(self) -> bool:
+        """当前本地时间是否落在免打扰时段。"""
+        spec = (self._config.quiet_hours or "").strip()
+        if not spec or "-" not in spec:
+            return False
+        import datetime as _dt
+
+        return self._in_range_with_time(spec, _dt.datetime.now().time())
+
+    @staticmethod
+    def _in_range_with_time(spec: str, now: "object") -> bool:
+        """纯函数: 给定时段字符串与 time 对象, 判断是否落在范围内 (便于测试)。
+
+        Args:
+            spec: "HH:MM-HH:MM" (可跨午夜)。
+            now: datetime.time 对象。
+        """
+        import datetime as _dt
+
+        try:
+            start_str, end_str = spec.split("-", 1)
+            start_h, start_m = (int(x) for x in start_str.strip().split(":"))
+            end_h, end_m = (int(x) for x in end_str.strip().split(":"))
+        except (ValueError, AttributeError):
+            log.warning("免打扰时段格式错误 (期望 HH:MM-HH:MM): %r", spec)
+            return False
+        start = _dt.time(start_h, start_m)
+        end = _dt.time(end_h, end_m)
+        if start == end:
+            return False
+        if start < end:
+            # 不跨午夜: 12:00-14:00
+            return start <= now < end
+        # 跨午夜: 23:00-07:00
+        return now >= start or now < end
 
     def _should_remind(self, todo_id: int | None, now: float, *, is_upcoming: bool) -> bool:
         """是否应该提醒 (去重 + 限频)。"""

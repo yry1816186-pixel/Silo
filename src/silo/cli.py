@@ -104,6 +104,19 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("upgrade", help="检查并应用应用更新")
     sub.add_parser("stop", help="向运行中的实例发送退出命令")
 
+    # setup —— 一键自动配置微信 (启动微信 + 提取 key + 验证)
+    p_setup = sub.add_parser("setup", help="一键自动配置微信数据源 (自动启动微信+提取密钥)")
+    p_setup.add_argument("--db-dir", default=None, help="指定 db_storage 目录 (默认自动发现)")
+
+    # companion —— 微信 ↔ Silo 联动启动管理
+    p_comp = sub.add_parser("companion", help="管理微信 ↔ Silo 联动启动")
+    p_comp_sub = p_comp.add_subparsers(dest="companion_cmd", required=False)
+    p_comp_sub.add_parser("status", help="查看联动状态")
+    p_comp_sub.add_parser("install", help="安装'微信启动→自动启动 Silo'联动")
+    p_comp_sub.add_parser("uninstall", help="卸载联动")
+    p_comp_on = p_comp_sub.add_parser("on", help="开启'启动 Silo 时带起微信'")
+    p_comp_off = p_comp_sub.add_parser("off", help="关闭'启动 Silo 时带起微信'")
+
     return parser
 
 
@@ -154,6 +167,14 @@ def dispatch(args: argparse.Namespace) -> int:
         from silo.cli_handlers import cmd_stop
 
         return cmd_stop(args)
+    if cmd == "setup":
+        from silo.cli_handlers import cmd_setup
+
+        return cmd_setup(args)
+    if cmd == "companion":
+        from silo.cli_handlers import cmd_companion
+
+        return cmd_companion(args)
 
     # 默认: 正常启动
     from silo.cli_handlers import cmd_run

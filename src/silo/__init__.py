@@ -31,11 +31,11 @@ __all__ = [
     "__version__",
 ]
 
-__version__ = "2.0.0"
+__version__ = "3.0.0"
 __title__ = "思路 Silo"
 __author__ = "思路 Silo Contributors"
 __license__ = "AGPL-3.0-or-later"
-__url__ = "https://github.com/silo-assistant/silo"
+__url__ = "https://github.com/yry1816186-pixel/Silo"
 
 
 def _get_version_tuple() -> tuple[int, int, int, str, int]:

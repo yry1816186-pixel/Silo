@@ -65,6 +65,7 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._build_general_tab(settings), "通用")
         tabs.addTab(self._build_llm_tab(settings), "LLM")
         tabs.addTab(self._build_datasources_tab(settings), "数据源")
+        tabs.addTab(self._build_companion_tab(settings), "微信联动")
         tabs.addTab(self._build_privacy_tab(settings), "隐私")
         layout.addWidget(tabs)
 
@@ -102,6 +103,14 @@ class SettingsDialog(QDialog):
         self._lookback_spin.setRange(10, 10080)
         self._lookback_spin.setSuffix(" 分钟")
         form.addRow("首次回看时长:", self._lookback_spin)
+
+        # F6: 免打扰时段
+        self._quiet_hours_edit = QLineEdit()
+        self._quiet_hours_edit.setPlaceholderText("如 23:00-07:00 (留空=关闭)")
+        form.addRow("免打扰时段:", self._quiet_hours_edit)
+
+        self._quiet_urgent_check = QCheckBox("免打扰时段内, 紧急待办仍提醒")
+        form.addRow(self._quiet_urgent_check)
 
         return tab
 
@@ -165,6 +174,37 @@ class SettingsDialog(QDialog):
         layout.addStretch()
         return tab
 
+    def _build_companion_tab(self, settings: SiloSettings) -> QWidget:
+        """微信联动设置 (F2 新增)。"""
+        tab = QWidget()
+        form = QFormLayout(tab)
+
+        comp = settings.wechat_companion
+
+        self._comp_launch_wechat = QCheckBox("启动 Silo 时自动拉起微信")
+        self._comp_launch_wechat.setChecked(comp.launch_wechat_with_silo)
+        form.addRow(self._comp_launch_wechat)
+
+        self._comp_follow_wechat = QCheckBox("微信启动时自动拉起 Silo (需开机自启)")
+        self._comp_follow_wechat.setChecked(comp.launch_silo_with_wechat)
+        form.addRow(self._comp_follow_wechat)
+
+        self._comp_quit_with_wechat = QCheckBox("微信退出时同步退出 Silo")
+        self._comp_quit_with_wechat.setChecked(comp.quit_silo_when_wechat_exits)
+        form.addRow(self._comp_quit_with_wechat)
+
+        self._comp_wechat_exe = QLineEdit()
+        self._comp_wechat_exe.setPlaceholderText("(留空自动发现)")
+        form.addRow("微信路径:", self._comp_wechat_exe)
+
+        hint = QLabel(
+            "💡 联动让你的微信和 Silo 总是一起出现: 点开任意一个, 另一个自动跟上。"
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #5DADE2; padding: 8px;")
+        form.addRow(hint)
+        return tab
+
     def _build_privacy_tab(self, settings: SiloSettings) -> QWidget:
         tab = QWidget()
         form = QFormLayout(tab)
@@ -172,11 +212,12 @@ class SettingsDialog(QDialog):
         self._cloud_confirm_check = QCheckBox("我已了解云端 LLM 会发送消息到外部服务器")
         form.addRow(self._cloud_confirm_check)
 
+        # F4: PII 开关现在真正可配置并持久化 (修复 v2 装饰控件 bug)
         self._pii_check = QCheckBox("启用 PII 脱敏 (手机/邮箱/身份证等, 仅云端生效)")
         self._pii_check.setChecked(True)
-        self._pii_check.setEnabled(False)  # 默认强制开, 不可关
         form.addRow(self._pii_check)
 
+        # F4: Token/成本预算现在真正持久化 (修复 v2 装饰控件 bug)
         budget_group = QGroupBox("Token / 成本预算 (防超支)")
         bl = QFormLayout(budget_group)
         self._budget_tokens_spin = QSpinBox()
@@ -186,7 +227,7 @@ class SettingsDialog(QDialog):
         bl.addRow("Token 上限:", self._budget_tokens_spin)
 
         self._budget_cost_spin = QSpinBox()
-        self._budget_cost_spin.setRange(1, 1000)
+        self._budget_cost_spin.setRange(0, 1000)
         self._budget_cost_spin.setSuffix(" 元/天")
         bl.addRow("成本上限:", self._budget_cost_spin)
         form.addRow(budget_group)
@@ -208,6 +249,21 @@ class SettingsDialog(QDialog):
         self._apikey_edit.setText(s.llm.api_key)
 
         self._cloud_confirm_check.setChecked(s.llm.cloud_confirmed)
+        # F4: PII / 预算回填
+        self._pii_check.setChecked(getattr(s.llm, "pii_redaction", True))
+        self._budget_tokens_spin.setValue(getattr(s.llm, "daily_token_limit", 2_000_000))
+        self._budget_cost_spin.setValue(int(getattr(s.llm, "daily_cost_limit_yuan", 10.0)))
+
+        # F2: 微信联动回填
+        comp = s.wechat_companion
+        self._comp_launch_wechat.setChecked(comp.launch_wechat_with_silo)
+        self._comp_follow_wechat.setChecked(comp.launch_silo_with_wechat)
+        self._comp_quit_with_wechat.setChecked(comp.quit_silo_when_wechat_exits)
+        self._comp_wechat_exe.setText(comp.wechat_exe_path)
+
+        # F6: 免打扰时段回填
+        self._quiet_hours_edit.setText(s.ui.quiet_hours)
+        self._quiet_urgent_check.setChecked(s.ui.quiet_hours_allow_urgent)
 
     def _on_accept(self) -> None:
         """确定按钮: 构造新 settings, 校验通过则接受。"""
@@ -234,12 +290,28 @@ class SettingsDialog(QDialog):
         data["scheduler"]["refresh_interval_minutes"] = self._refresh_spin.value()
         data["scheduler"]["initial_lookback_minutes"] = self._lookback_spin.value()
 
+        # F6: 免打扰时段持久化
+        data["ui"]["quiet_hours"] = self._quiet_hours_edit.text().strip()
+        data["ui"]["quiet_hours_allow_urgent"] = self._quiet_urgent_check.isChecked()
+
         data["llm"]["provider"] = LLMProvider(self._provider_combo.currentText())
         data["llm"]["model"] = self._model_edit.text().strip()
         data["llm"]["host"] = self._host_edit.text().strip()
         data["llm"]["api_key"] = self._apikey_edit.text().strip()
         data["llm"]["temperature"] = self._temp_spin.value() / 100.0
         data["llm"]["cloud_confirmed"] = self._cloud_confirm_check.isChecked()
+        # F4: PII / 预算持久化 (修复 v2 装饰控件 bug)
+        data["llm"]["pii_redaction"] = self._pii_check.isChecked()
+        data["llm"]["daily_token_limit"] = self._budget_tokens_spin.value()
+        data["llm"]["daily_cost_limit_yuan"] = float(self._budget_cost_spin.value())
+
+        # F2: 微信联动持久化
+        data["wechat_companion"]["launch_wechat_with_silo"] = self._comp_launch_wechat.isChecked()
+        data["wechat_companion"]["launch_silo_with_wechat"] = self._comp_follow_wechat.isChecked()
+        data["wechat_companion"]["quit_silo_when_wechat_exits"] = (
+            self._comp_quit_with_wechat.isChecked()
+        )
+        data["wechat_companion"]["wechat_exe_path"] = self._comp_wechat_exe.text().strip()
 
         return SiloSettings(**data)
 

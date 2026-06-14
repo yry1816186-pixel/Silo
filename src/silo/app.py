@@ -39,7 +39,7 @@ def create_app() -> Any:
     if app is None:
         app = QApplication(sys.argv)
         app.setApplicationName("思路 Silo")
-        app.setApplicationVersion("2.0.0")
+        app.setApplicationVersion("3.0.0")
         app.setOrganizationName("Silo")
     return app
 
@@ -130,6 +130,14 @@ def run_app(settings: SiloSettings | None = None) -> int:
     components = assemble_components(settings)
     scheduler: Scheduler = components["scheduler"]
     repo: Repository = components["repo"]
+
+    # F2: 微信 ↔ Silo 联动启动 (Silo 启动时按配置拉起微信 + 微信退出监控)
+    try:
+        from silo.platform.companion import apply_companion_config
+
+        apply_companion_config(components["settings"].wechat_companion)
+    except Exception:
+        log.debug("联动启动装配失败 (非致命)", exc_info=True)
 
     # 创建主窗口
     window = MainWindow(
@@ -272,10 +280,16 @@ def run_app(settings: SiloSettings | None = None) -> int:
     try:
         from PySide6.QtCore import QTimer
 
-        from silo.core.reminder import ReminderService
+        from silo.core.reminder import ReminderConfig, ReminderService
         from silo.platform.notifications import notify as _notify_fn
 
-        reminder_svc = ReminderService(repo=repo, notify_fn=_notify_fn)
+        # F6: 从 UIConfig 读免打扰时段
+        ui_cfg = components["settings"].ui
+        reminder_cfg = ReminderConfig(
+            quiet_hours=ui_cfg.quiet_hours,
+            quiet_hours_allow_urgent=ui_cfg.quiet_hours_allow_urgent,
+        )
+        reminder_svc = ReminderService(repo=repo, notify_fn=_notify_fn, config=reminder_cfg)
         reminder_timer = QTimer()
         reminder_timer.timeout.connect(reminder_svc.scan_once)
         reminder_timer.start(reminder_svc._config.scan_interval_seconds * 1000)  # noqa: SLF001

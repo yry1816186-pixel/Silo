@@ -7,7 +7,7 @@
 让本地大模型读懂你的消息流,自动提取待办、文件与会话摘要,桌面常驻提醒。
 数据全程不出本机(除非你显式启用云端)。
 
-[![CI](https://img.shields.io/github/actions/workflow/status/silo-assistant/silo/ci.yml?branch=main&label=CI&logo=github)](docs/actions)
+[![CI](https://img.shields.io/github/actions/workflow/status/yry1816186-pixel/Silo/ci.yml?branch=main&label=CI&logo=github)](docs/actions)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://docs.astral.sh/ruff/)
@@ -48,13 +48,15 @@
 | 🪟 **桌面常驻** | PySide6 悬浮窗 + 系统托盘 + 原生通知,深色/浅色/午夜三套主题 |
 | 🔄 **反馈学习** | 你忽略/完成的模式会被记住,后续降权,越用越精准 |
 | 🧩 **可插拔数据源** | 抽象 `DataSource` 接口,内置聊天客户端 + 手动导入,未来扩展邮件/IM |
+| 🤝 **微信联动启动** | 启动 Silo 自动带起微信,或微信启动自动带起 Silo;一键 `silo setup` 自动发现+提取密钥 |
+| 🌙 **免打扰时段** | 配置 "23:00-07:00" 时段,提醒静音(紧急可穿透),夜间不被打扰 |
 | 📦 **开箱即用** | 提供 Windows 安装包与便携版,自动更新,支持国内镜像加速 |
 
 ## 🚀 快速开始
 
 ### 方式一:下载安装包(推荐普通用户)
 
-前往 [Releases](https://github.com/silo-assistant/silo/releases) 下载最新版:
+前往 [Releases](https://github.com/yry1816186-pixel/Silo/releases) 下载最新版:
 
 - **`Silo-Setup-x.y.z.exe`** — 安装版(推荐,带自动更新)
 - **`Silo-Portable-x.y.z.zip`** — 便携版(解压即用)
@@ -65,7 +67,7 @@
 
 ```powershell
 # 1. 克隆
-git clone https://github.com/silo-assistant/silo.git
+git clone https://github.com/yry1816186-pixel/Silo.git
 cd silo
 
 # 2. 创建虚拟环境
@@ -75,12 +77,15 @@ python -m venv .venv
 # 3. 安装(含开发依赖)
 pip install -e ".[dev]"
 
-# 4. 首次运行 —— 初始化向导会引导你完成配置
-python -m silo init
+# 4. 一键自动配置微信 (自动发现目录 + 启动微信 + 提取密钥 + 写入配置)
+python -m silo setup
 
-# 5. 启动
+# 5. 启动 (启动时自动带起微信, 见"微信联动启动"功能)
 python -m silo
 ```
+
+> 💡 **微信联动**: 默认开启"启动 Silo 自动带起微信"。想反向(微信启动带起 Silo)
+> 运行 `python -m silo companion install`。查看联动状态用 `python -m silo companion status`。
 
 详见 [快速开始文档](docs/getting-started.md)。
 
@@ -150,9 +155,9 @@ python -m silo
 
 欢迎贡献!请先阅读 [贡献指南](CONTRIBUTING.md)。
 
-- 🐛 [报告 Bug](https://github.com/silo-assistant/silo/issues/new?template=bug_report.md)
-- ✨ [提议功能](https://github.com/silo-assistant/silo/issues/new?template=feature_request.md)
-- 💬 [参与讨论](https://github.com/silo-assistant/silo/discussions)
+- 🐛 [报告 Bug](https://github.com/yry1816186-pixel/Silo/issues/new?template=bug_report.md)
+- ✨ [提议功能](https://github.com/yry1816186-pixel/Silo/issues/new?template=feature_request.md)
+- 💬 [参与讨论](https://github.com/yry1816186-pixel/Silo/discussions)
 
 开发前请安装 pre-commit hooks:
 ```powershell
@@ -170,6 +175,10 @@ pre-commit install
 - [x] Phase R4 — UI 补齐 (系统托盘/原生通知/设置对话框/初始化向导/上下文查看器/ReminderService)
 - [x] Phase R5 — 平台与分发 (客户端自动更新/崩溃报告/keyring 密钥链/CLI 增强)
 - [x] Phase R6 — 质量/文档/发布 (E2E 测试/版本号 2.0.0/CHANGELOG)
+- [x] **Phase F (v3.0.0) — 彻底可用化升级**:
+  修复 `silo setup` 挂死 / 密钥提取导入断链 / collect_db_salts 类型 bug /
+  通知线程安全 / 更新器签名恒 True / 设置 PII+预算装饰控件;
+  新增 **微信↔Silo 联动启动** / **免打扰时段** / 设置热重载 / Rust SHA manifest 动态拉取
 
 **未来规划:**
 - 邮件数据源 (IMAP) / Telegram / 更多 IM 集成

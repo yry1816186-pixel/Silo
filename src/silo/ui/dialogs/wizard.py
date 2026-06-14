@@ -23,13 +23,9 @@ from PySide6.QtWidgets import (
     QPushButton,
     QVBoxLayout,
     QWidget,
+    QWizard,
+    QWizardPage,
 )
-
-try:
-    from PySide6.QtWidgets import QWizard, QWizardPage
-except ImportError:  # pragma: no cover
-    QWizard = QWidget  # type: ignore[misc, assignment]
-    QWizardPage = QWidget  # type: ignore[misc, assignment]
 
 if TYPE_CHECKING:
     from silo.core.config import SiloSettings
@@ -115,6 +111,11 @@ class _DataSourcePage(QWizardPage):
     @property
     def use_manual(self) -> bool:
         return self._manual_radio.isChecked()
+
+    @property
+    def use_skip(self) -> bool:
+        """用户选择稍后配置 (不添加任何数据源, 仅保存 LLM 设置)。"""
+        return self._skip_radio.isChecked()
 
 
 class _LLMPage(QWizardPage):
@@ -230,19 +231,23 @@ class OnboardingWizard(QWizard):
         data["llm"]["cloud_confirmed"] = self._llm.cloud_confirmed
 
         # 数据源
-        sources: list[dict] = []
-        if self._datasource.use_wechat:
-            sources.append(
-                DataSourceEntry(backend="wechat", enabled=True, display_name="微信").model_dump()
-            )
-        if self._datasource.use_manual:
-            sources.append(
-                DataSourceEntry(
-                    backend="manual", enabled=True, display_name="手动导入"
-                ).model_dump()
-            )
-        if sources:
-            data["datasources"] = sources
+        # F4: 用户选"稍后配置"时保留原有 datasources 不动 (原代码会把它清空)
+        if not self._datasource.use_skip:
+            sources: list[dict] = []
+            if self._datasource.use_wechat:
+                sources.append(
+                    DataSourceEntry(
+                        backend="wechat", enabled=True, display_name="微信"
+                    ).model_dump()
+                )
+            if self._datasource.use_manual:
+                sources.append(
+                    DataSourceEntry(
+                        backend="manual", enabled=True, display_name="手动导入"
+                    ).model_dump()
+                )
+            if sources:
+                data["datasources"] = sources
 
         return SiloSettings(**data)
 

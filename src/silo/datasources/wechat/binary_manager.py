@@ -35,12 +35,14 @@ UPSTREAM_FALLBACK_REPO = "ylytdeng/wechat-decrypt"  # 备选
 
 # 版本锁定 (避免 supply chain 风险; 升级时在此修改 + 更新 SHA256)
 PINNED_VERSION = "v0.3.0"
-# SHA256 校验指纹。**必须**为每个发布平台填入实际值。
-# v1 这里是空字符串导致校验被静默跳过 (供应链保护形同虚设);
-# v2 改为 fail-closed: 任何空值都会让下载直接拒绝, 强制开发者发布前填好。
+# SHA256 校验指纹。
+# 优先级 (高 → 低):
+#   1. 此处硬编码值 (release 时维护者填入, 最强保证)
+#   2. 从上游 release 的 ``silo-backend-sha256.json`` 动态拉取 (见 _fetch_remote_sha)
+#   3. 若都不可得且未设 SILO_SKIP_BACKEND_SHA256=1 → fail-closed 拒绝安装
 #
-# 这些值由 release workflow 在构建二进制后自动计算并提交回 main 分支,
-# 或由维护者手动运行 `python scripts/verify_rust_backend.py --compute` 填入。
+# v1 这里是空字符串导致校验被静默跳过 (供应链保护形同虚设);
+# v3 改为"动态指纹 + fail-closed" 双保险: 维护者可填, 也可依赖 release manifest。
 PINNED_SHA256: dict[str, str] = {
     "windows-x86_64": "",
     "linux-x86_64": "",
@@ -199,14 +201,24 @@ def download_backend(
         raise RuntimeError(msg)
 
     # SHA256 校验 (fail-closed: 校验指纹缺失则拒绝安装, 不静默跳过)
+    # F3: 优先用硬编码指纹, 缺失则尝试从 release manifest 动态拉取
     expected_sha = PINNED_SHA256.get(platform.key, "")
+    if not expected_sha:
+        try:
+            expected_sha = _fetch_remote_sha(repo, version, platform.key, use_mirrors)
+            if expected_sha:
+                log.info("从 release manifest 拿到 %s 的 SHA256", platform.key)
+        except Exception as e:  # noqa: BLE001
+            log.warning("拉取远程 SHA manifest 失败: %s", e)
+
     if not expected_sha:
         tmp.unlink(missing_ok=True)
         msg = (
-            f"安全策略拒绝安装: {platform.key} 的 SHA256 校验指纹未配置。"
+            f"安全策略拒绝安装: {platform.key} 的 SHA256 校验指纹不可得 "
+            "(硬编码与 release manifest 均缺失)。"
             "这是 fail-closed 供应链保护: 维护者必须在 binary_manager.PINNED_SHA256 "
-            "中填入实际指纹后才能下载。如需绕过 (仅限开发), 显式设置环境变量 "
-            "SILO_SKIP_BACKEND_SHA256=1。"
+            "中填入实际指纹, 或在 release 附带 silo-backend-sha256.json。"
+            "如需绕过 (仅限开发), 显式设置环境变量 SILO_SKIP_BACKEND_SHA256=1。"
         )
         if os.environ.get("SILO_SKIP_BACKEND_SHA256") == "1":
             log.warning("已绕过 SHA256 校验 (SILO_SKIP_BACKEND_SHA256=1), 仅限开发使用!")
@@ -249,6 +261,38 @@ def _download(url: str, target: Path) -> None:
     req = urllib.request.Request(url, headers={"User-Agent": "silo-installer/1.0"})
     with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp, target.open("wb") as f:
         shutil.copyfileobj(resp, f)
+
+
+def _fetch_remote_sha(
+    repo: str, version: str, platform_key: str, use_mirrors: bool = True
+) -> str:
+    """从 release 附带的 SHA256 manifest 动态拉取指纹 (F3 新增)。
+
+    manifest 文件名约定: ``silo-backend-sha256.json``, 内容形如::
+
+        {"windows-x86_64": "<hex>", "linux-x86_64": "<hex>", ...}
+
+    该文件随二进制一同发布到 release, 由 release workflow 计算。
+    这避免了维护者手动复制 SHA 的脆弱性, 同时保留 fail-closed 语义。
+
+    Returns:
+        该平台的 SHA256 hex; 拉不到返回 ""。
+    """
+    import json
+
+    manifest_urls = _build_urls(repo, version, "silo-backend-sha256.json", use_mirrors)
+    for url in manifest_urls:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "silo-installer/1.0"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            sha = data.get(platform_key, "")
+            if sha:
+                return sha
+        except (OSError, json.JSONDecodeError, ValueError) as e:
+            log.debug("manifest 拉取失败 (%s): %s", url, e)
+            continue
+    return ""
 
 
 def check_for_updates() -> str | None:

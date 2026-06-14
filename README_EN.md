@@ -9,7 +9,7 @@ and conversation summaries, and keep a lightweight desktop reminder.
 
 All data stays on your machine (unless you explicitly enable cloud).
 
-[![CI](https://img.shields.io/github/actions/workflow/status/silo-assistant/silo/ci.yml?branch=main&label=CI&logo=github)](docs/actions)
+[![CI](https://img.shields.io/github/actions/workflow/status/yry1816186-pixel/Silo/ci.yml?branch=main&label=CI&logo=github)](docs/actions)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 
@@ -62,14 +62,14 @@ All data stays on your machine (unless you explicitly enable cloud).
 
 ### Option A: Download installer (recommended)
 
-See [Releases](https://github.com/silo-assistant/silo/releases):
+See [Releases](https://github.com/yry1816186-pixel/Silo/releases):
 - `Silo-Setup-x.y.z.exe` — installer (with auto-update)
 - `Silo-Portable-x.y.z.zip` — portable (unzip & run)
 
 ### Option B: From source (developers)
 
 ```powershell
-git clone https://github.com/silo-assistant/silo.git
+git clone https://github.com/yry1816186-pixel/Silo.git
 cd silo
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
