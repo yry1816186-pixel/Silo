@@ -150,16 +150,19 @@ ignore = [
     "RUF003",   # 同上 (注释)
     "PLW0603",  # global 语句 (单例模式合理使用)
     "PLR1714",  # 合并相等比较 (有时 or 更清晰)
+    # 以下为本项目合理设计模式的豁免:
+    "S608",     # SQL 用 f-string 但全是字面量表名/列名, 无用户输入
+    "S314",     # XML 解析用 ElementTree (只解析本地微信数据, 非不可信来源)
+    "S310",     # urllib.request.urlopen (用于下载受控的二进制 release)
+    "S324",     # md5 用于表名映射 (非安全用途, 是微信 schema 要求)
 ]
 
 [tool.ruff.lint.per-file-ignores]
 # 测试: 允许 assert / 私有访问 / 魔法数字 / print / 任意 import 顺序
-"tests/**" = ["S101", "SLF001", "PLR2004", "T20", "E402", "PT001", "PT022", "PT004", "PT011", "ARG001", "ARG002"]
+"tests/**" = ["S101", "SLF001", "PLR2004", "T20", "E402", "PT001", "PT022", "PT004", "PT011", "ARG001", "ARG002", "S324"]
 # CLI handlers / __main__: 允许 print (用户可见输出)
 "src/silo/cli_handlers.py" = ["T201"]
 "src/silo/__main__.py" = ["T201"]
-# repository.py: SQL 用 f-string 但全是字面量列名/表名, 无用户输入
-"src/silo/core/repository.py" = ["S608"]
 "scripts/**" = ["T20", "E402", "S603", "S607"]
 "docs/**" = ["E402"]
 

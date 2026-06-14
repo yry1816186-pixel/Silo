@@ -80,15 +80,14 @@ registry = DataSourceRegistry()
 
 
 def load_builtin_backends() -> None:
-    """加载内置数据源后端 (Phase 2 实现)。
+    """加载内置数据源后端 (wechat + manual)。"""
+    from silo.datasources.manual.backend import ManualDataSource
+    from silo.datasources.wechat.backend import WeChatDataSource
 
-    当前仅占位, 避免循环导入。
-    """
-    # Phase 2:
-    # from silo.datasources.wechat.backend import WeChatDataSource
-    # from silo.datasources.manual.backend import ManualDataSource
-    # registry.register("wechat", WeChatDataSource)
-    # registry.register("manual", ManualDataSource)
+    if "wechat" not in registry:
+        registry.register("wechat", WeChatDataSource)
+    if "manual" not in registry:
+        registry.register("manual", ManualDataSource)
 
 
 __all__ = ["DataSourceRegistry", "load_builtin_backends", "registry"]

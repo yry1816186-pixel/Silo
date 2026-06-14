@@ -1,0 +1,220 @@
+"""Rust 后端桥接层 (调用预编译二进制完成 db 解密)。
+
+职责:
+- 调用 ``silo-backend decrypt <db_dir> --passphrase <hex> --out <decrypted_dir>``
+- 解析输出, 报告进度/错误
+- 失败时提供清晰的诊断信息 (二进制缺失/权限/版本不匹配)
+
+本模块**不含**任何解密算法, 仅是 subprocess 桥接。
+解密算法在上游 Rust 项目, 密钥派生在 :mod:`key_provider`。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from silo.datasources.wechat import binary_manager
+from silo.platform.paths import rust_backend_path
+
+log = logging.getLogger(__name__)
+
+# 调用超时 (秒)
+DECRYPT_TIMEOUT = 600  # 10 分钟, 大数据库需要
+
+
+@dataclass(slots=True)
+class DecryptResult:
+    """解密结果。"""
+
+    ok: bool
+    output_dir: str = ""
+    decrypted_count: int = 0
+    failed_count: int = 0
+    errors: list[str] | None = None
+    stdout: str = ""
+    stderr: str = ""
+
+    @property
+    def error_summary(self) -> str:
+        """简要错误描述。"""
+        if self.ok:
+            return ""
+        if self.stderr:
+            return self.stderr.split("\n")[0][:200]
+        if self.errors:
+            return self.errors[0][:200]
+        return "未知错误"
+
+
+class BackendError(RuntimeError):
+    """Rust 后端调用错误。"""
+
+
+class BackendNotInstalledError(BackendError):
+    """后端未安装。"""
+
+
+def ensure_backend() -> Path:
+    """确保后端已安装, 未安装则尝试下载。
+
+    Returns:
+        后端可执行文件路径。
+
+    Raises:
+        BackendNotInstalledError: 未安装且无法下载。
+    """
+    if binary_manager.is_backend_installed():
+        return rust_backend_path()
+    log.info("Rust 后端未安装, 尝试下载...")
+    try:
+        return binary_manager.download_backend()
+    except RuntimeError as e:
+        msg = f"Rust 后端下载失败: {e}"
+        raise BackendNotInstalledError(msg) from e
+
+
+def decrypt_databases(
+    db_dir: str | Path,
+    passphrase_hex: str,
+    output_dir: str | Path,
+    *,
+    incremental: bool = True,
+    timeout: int = DECRYPT_TIMEOUT,
+) -> DecryptResult:
+    """调用 Rust 后端解密 db 目录。
+
+    Args:
+        db_dir: 加密的 db_storage 目录。
+        passphrase_hex: 64hex passphrase (wx_key 输出格式)。
+        output_dir: 解密产物输出目录。
+        incremental: 增量模式 (只解密变化的 db)。
+        timeout: 超时秒数。
+
+    Returns:
+        :class:`DecryptResult`。
+
+    Raises:
+        BackendNotInstalledError: 后端未安装。
+        BackendError: 调用失败。
+    """
+    backend = ensure_backend()
+    db_dir = Path(db_dir)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    cmd = [
+        str(backend),
+        "decrypt",
+        "--db-dir",
+        str(db_dir),
+        "--passphrase",
+        passphrase_hex,
+        "--out",
+        str(output_dir),
+        "--format",
+        "json",  # 要求 JSON 输出便于解析
+    ]
+    if incremental:
+        cmd.append("--incremental")
+
+    log.info("调用 Rust 后端: %s", " ".join(cmd[:4]) + " ...")
+    log.debug("完整命令: %s", " ".join(cmd))
+
+    try:
+        r = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except subprocess.TimeoutExpired as e:
+        msg = f"解密超时 ({timeout}s)"
+        return DecryptResult(ok=False, output_dir=str(output_dir), errors=[msg], stderr=str(e))
+    except OSError as e:
+        msg = f"执行后端失败: {e}"
+        raise BackendError(msg) from e
+
+    # 解析输出
+    return _parse_backend_output(r.stdout, r.stderr, r.returncode, str(output_dir))
+
+
+def _parse_backend_output(
+    stdout: str, stderr: str, returncode: int, output_dir: str
+) -> DecryptResult:
+    """解析后端 JSON 输出。"""
+    ok = returncode == 0
+    decrypted = 0
+    failed = 0
+    errors: list[str] = []
+
+    # 尝试从 stdout 解析 JSON 结果
+    try:
+        result = json.loads(stdout)
+        if isinstance(result, dict):
+            decrypted = int(result.get("decrypted", 0))
+            failed = int(result.get("failed", 0))
+            if isinstance(result.get("errors"), list):
+                errors = [str(e) for e in result["errors"][:20]]
+    except json.JSONDecodeError:
+        # 非 JSON 输出 (老版本二进制), 从文本启发式解析
+        for line in stdout.splitlines():
+            if "OK:" in line or "OK!" in line:
+                decrypted += 1
+            elif "FAIL" in line or "ERROR" in line:
+                failed += 1
+                if len(errors) < 20:
+                    errors.append(line.strip())
+
+    if not ok and not errors and stderr:
+        errors = [line.strip() for line in stderr.splitlines()[:10] if line.strip()]
+
+    if ok:
+        log.info("解密完成: %d 成功, %d 失败", decrypted, failed)
+    else:
+        log.error("解密失败 (rc=%d): %s", returncode, stderr[:500])
+
+    return DecryptResult(
+        ok=ok,
+        output_dir=output_dir,
+        decrypted_count=decrypted,
+        failed_count=failed,
+        errors=errors or None,
+        stdout=stdout,
+        stderr=stderr,
+    )
+
+
+def backend_version() -> str | None:
+    """查询后端版本。"""
+    return binary_manager.get_installed_version()
+
+
+def backend_health() -> dict[str, object]:
+    """健康检查 (供 doctor 命令用)。"""
+    installed = binary_manager.is_backend_installed()
+    return {
+        "installed": installed,
+        "version": backend_version() if installed else None,
+        "path": str(rust_backend_path()) if installed else None,
+        "platform": str(binary_manager.detect_platform().key),
+        "pinned_version": binary_manager.PINNED_VERSION,
+    }
+
+
+__all__ = [
+    "DECRYPT_TIMEOUT",
+    "BackendError",
+    "BackendNotInstalledError",
+    "DecryptResult",
+    "backend_health",
+    "backend_version",
+    "decrypt_databases",
+    "ensure_backend",
+]
