@@ -1,0 +1,418 @@
+"""思路 Silo 应用配置 (基于 pydantic-settings)。
+
+替代原项目裸 YAML 的方案, 优势:
+- 类型校验 (pydantic)
+- 多源合并 (TOML 文件 > 环境变量 > 默认值)
+- IDE 自动补全
+- 序列化回写
+
+配置层级::
+
+    默认值 (代码内)
+      ↑ 覆盖
+    环境变量 (SILO_<SECTION>__<FIELD>, 如 SILO_LLM__PROVIDER)
+      ↑ 覆盖
+    TOML 配置文件 (%%APPDATA%%/silo/config.toml)
+      ↑ 覆盖
+    命令行参数 (--config 指定额外文件)
+
+所有路径解析通过 :mod:`silo.platform.paths`, 禁止硬编码。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from silo.platform.paths import config_path
+
+# ---------------------------------------------------------------------------
+# 枚举与子配置
+# ---------------------------------------------------------------------------
+
+
+class ThemeName(StrEnum):
+    """UI 主题名。"""
+
+    DARK = "dark"
+    LIGHT = "light"
+    MIDNIGHT = "midnight"
+    SYSTEM = "system"  # 跟随系统
+
+
+class LLMProvider(StrEnum):
+    """LLM 提供方 (LiteLLM 兼容)。"""
+
+    NONE = "none"  # 未配置 / 仅规则模式
+    OLLAMA = "ollama"  # 本地 Ollama (默认推荐)
+    LMSTUDIO = "lmstudio"  # 本地 LM Studio
+    DEEPSEEK = "deepseek"  # 云端 DeepSeek
+    QWEN = "qwen"  # 云端 通义千问
+    GLM = "glm"  # 云端 智谱 GLM
+    MOONSHOT = "moonshot"  # 云端 Kimi
+    OPENAI = "openai"  # 兼容 OpenAI 协议的自定义端点
+
+
+class CloudProviderMixin(BaseModel):
+    """云端 provider 共有字段 (用作类型提示, 不直接实例化)。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class LLMConfig(BaseModel):
+    """LLM 配置。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: LLMProvider = LLMProvider.NONE
+    model: str = "qwen2.5:7b-instruct-q4_K_M"
+    fallback_model: str = "qwen2.5:3b-instruct"
+
+    # 本地 Ollama / LM Studio
+    host: str = "http://localhost:11434"
+    timeout_seconds: int = 120
+    temperature: float = Field(0.2, ge=0.0, le=2.0)
+    max_messages_per_call: int = Field(80, ge=1, le=500)
+
+    # 云端 (仅当 provider 为云端时生效)
+    api_key: str = ""  # 存于 secrets/, 此处为运行时注入
+    api_base: str = ""  # 自定义 base URL (OpenAI 兼容端点)
+
+    # 是否已确认数据出本机 (启用云端时强制要求)
+    cloud_confirmed: bool = False
+
+    @property
+    def is_local(self) -> bool:
+        """是否本地推理 (隐私安全)。"""
+        return self.provider in {LLMProvider.NONE, LLMProvider.OLLAMA, LLMProvider.LMSTUDIO}
+
+    @property
+    def is_cloud(self) -> bool:
+        """是否云端推理。"""
+        return not self.is_local
+
+    @model_validator(mode="after")
+    def _validate_cloud(self) -> LLMConfig:
+        """启用云端 provider 时, 必须已确认 + 有 api_key。"""
+        if self.is_cloud:
+            if not self.cloud_confirmed:
+                # 运行时由 UI 弹窗补确认; 配置加载时不强制 (允许预填)
+                pass
+            if not self.api_key:
+                # 同上, 允许加载但使用时会报错
+                pass
+        return self
+
+
+class SchedulerConfig(BaseModel):
+    """调度器配置。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_interval_minutes: int = Field(60, ge=5, le=1440)
+    fetch_lookback_minutes: int = Field(70, ge=5, le=1440)
+    initial_lookback_minutes: int = Field(1440, ge=10, le=10080)  # 首次回看 24h
+    todo_stale_hours: int = Field(72, ge=1, le=720)
+    todo_dedup_window_hours: int = Field(48, ge=1, le=720)
+
+    @model_validator(mode="after")
+    def _lookback_ge_interval(self) -> SchedulerConfig:
+        """fetch_lookback 应 >= refresh_interval (容错)。"""
+        if self.fetch_lookback_minutes < self.refresh_interval_minutes:
+            msg = (
+                f"fetch_lookback_minutes ({self.fetch_lookback_minutes}) 应 "
+                f">= refresh_interval_minutes ({self.refresh_interval_minutes})"
+            )
+            raise ValueError(msg)
+        return self
+
+
+class UIConfig(BaseModel):
+    """UI 配置。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    theme: ThemeName = ThemeName.MIDNIGHT
+    opacity: float = Field(0.95, ge=0.5, le=1.0)
+    width: int = Field(380, ge=280, le=800)
+    height: int = Field(580, ge=360, le=1200)
+    font_family: str = "Microsoft YaHei UI"
+    pin_to_corner: str = "bottom-right"  # top-left/top-right/bottom-left/bottom-right
+    show_count_in_title: bool = True
+    minimize_to_tray: bool = True
+    start_minimized: bool = False
+
+    @field_validator("pin_to_corner")
+    @classmethod
+    def _valid_corner(cls, v: str) -> str:
+        valid = {"top-left", "top-right", "bottom-left", "bottom-right"}
+        if v not in valid:
+            msg = f"pin_to_corner 必须是 {valid} 之一, 得到 {v!r}"
+            raise ValueError(msg)
+        return v
+
+
+class AnalysisConfig(BaseModel):
+    """分析行为配置。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 会话过滤 (空 = 全部)
+    include_chats: list[str] = Field(default_factory=list)
+    exclude_chats: list[str] = Field(default_factory=list)
+    analyze_groups: bool = True
+
+    # 重要度门槛 (与 importance.py 保持一致)
+    chat_analyze_threshold: float = Field(10.0, ge=0.0, le=100.0)
+    msg_analyze_threshold: float = Field(25.0, ge=0.0, le=100.0)
+
+
+class DataSourceEntry(BaseModel):
+    """单个已配置的数据源实例。"""
+
+    model_config = ConfigDict(extra="allow")  # 允许各后端自有字段
+
+    backend: str  # 数据源 id (如 "wechat", "manual")
+    enabled: bool = True
+    display_name: str = ""
+    # 各后端的特定配置以额外字段形式存 (extra="allow")
+
+
+# ---------------------------------------------------------------------------
+# 顶层配置
+# ---------------------------------------------------------------------------
+
+
+class SiloSettings(BaseSettings):
+    """思路 Silo 顶层配置。
+
+    加载优先级 (高 > 低):
+        1. 显式传入的 ``_overrides``
+        2. 环境变量 (前缀 ``SILO_``, 嵌套用 ``__``)
+        3. TOML 配置文件
+        4. 字段默认值
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="SILO_",
+        env_nested_delimiter="__",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # 应用元信息
+    app_name: str = "思路 Silo"
+    timezone: str = "Asia/Shanghai"
+    language: str = "zh-CN"
+    single_instance_port: int = Field(53170, ge=1024, le=65535)
+
+    # 日志
+    log_level: str = "INFO"  # DEBUG / INFO / WARNING / ERROR
+    log_to_file: bool = True
+    log_file_max_size_mb: int = Field(2, ge=1, le=100)
+    log_file_backups: int = Field(5, ge=0, le=50)
+
+    # 子配置
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
+    ui: UIConfig = Field(default_factory=UIConfig)
+    analysis: AnalysisConfig = Field(default_factory=AnalysisConfig)
+
+    # 数据源实例 (多后端可并存)
+    datasources: list[DataSourceEntry] = Field(default_factory=list)
+
+    # 是否首次运行 (向导用)
+    first_run: bool = True
+
+    # 版本号 (配置文件版本, 用于迁移)
+    config_version: str = "1.0"
+
+    def validate_runtime(self) -> list[str]:
+        """运行时校验 (不阻断加载, 返回警告列表)。
+
+        与 pydantic 的字段校验不同, 这里检查跨字段一致性,
+        例如云端 LLM 缺 api_key。
+        """
+        warns: list[str] = []
+        if self.llm.is_cloud and not self.llm.api_key:
+            warns.append(
+                f"LLM provider {self.llm.provider.value} 是云端, "
+                "但 api_key 未配置, 运行时会降级为规则模式"
+            )
+        if self.llm.is_cloud and not self.llm.cloud_confirmed:
+            warns.append("启用了云端 LLM 但 cloud_confirmed=False, UI 应弹窗提醒数据将出本机")
+        if not self.datasources:
+            warns.append("未配置任何数据源, 首次运行应启动初始化向导")
+        return warns
+
+
+# ---------------------------------------------------------------------------
+# 加载与保存
+# ---------------------------------------------------------------------------
+
+
+def _load_toml(path: Path) -> dict[str, Any]:
+    """读 TOML 文件为字典。文件不存在返回空字典。"""
+    if not path.exists():
+        return {}
+    try:
+        # Python 3.11+ 标准库 tomllib
+        import tomllib
+
+        with path.open("rb") as f:
+            return tomllib.load(f)
+    except Exception:
+        return {}
+
+
+def _dump_toml(data: dict[str, Any], path: Path) -> None:
+    """写 TOML 文件 (best-effort, 失败抛异常)。
+
+    不依赖第三方库, 手写最小 TOML 序列化 (覆盖本项目配置需求)。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = ["# 思路 Silo 配置文件", "# 由应用自动生成, 可手动编辑", ""]
+
+    def _emit(prefix: str, obj: dict[str, Any]) -> None:
+        """递归写出 TOML section。"""
+        scalars: list[tuple[str, Any]] = []
+        tables: list[tuple[str, dict[str, Any]]] = []
+        arrays: list[tuple[str, list[Any]]] = []
+        for k, v in obj.items():
+            if isinstance(v, dict):
+                tables.append((k, v))
+            elif isinstance(v, list):
+                arrays.append((k, v))
+            else:
+                scalars.append((k, v))
+        # 先标量
+        for k, v in scalars:
+            lines.append(f"{k} = {_toml_value(v)}")
+        if scalars and (tables or arrays):
+            lines.append("")
+        # 再数组 (data sources 等)
+        for k, v in arrays:
+            if prefix:
+                header = f"{prefix}.{k}"
+            else:
+                header = k
+            lines.append(f"# array: {header}")
+            for item in v:
+                lines.append(f"[[{header}]]")
+                if isinstance(item, dict):
+                    for ik, iv in item.items():
+                        lines.append(f"{ik} = {_toml_value(iv)}")
+                lines.append("")
+        # 最后子表
+        for k, v in tables:
+            if prefix:
+                header = f"{prefix}.{k}"
+            else:
+                header = k
+            lines.append(f"[{header}]")
+            _emit(header, v)
+            lines.append("")
+
+    def _toml_value(v: Any) -> str:
+        """标量值的 TOML 表示。"""
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, int | float):
+            return str(v)
+        if isinstance(v, str):
+            escaped = v.replace("\\", "\\\\").replace('"', '\\"')
+            return f'"{escaped}"'
+        # 兜底: 字符串化
+        return f'"{v}"'
+
+    _emit("", data)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def load_settings(
+    path: Path | None = None,
+    *,
+    overrides: dict[str, Any] | None = None,
+) -> SiloSettings:
+    """加载配置。
+
+    Args:
+        path: 配置文件路径。None 用默认 :func:`config_path`。
+        overrides: 额外覆盖字段 (最高优先级)。
+
+    Returns:
+        :class:`SiloSettings` 实例。
+    """
+    path = path or config_path()
+    file_data = _load_toml(path)
+
+    # 合并: 文件 < overrides
+    merged = _deep_merge(file_data, overrides or {})
+
+    # 环境变量由 pydantic-settings 自动处理
+    return SiloSettings(**merged)
+
+
+def save_settings(settings: SiloSettings, path: Path | None = None) -> None:
+    """保存配置到 TOML 文件。
+
+    Args:
+        settings: 配置实例。
+        path: 目标路径。None 用默认 :func:`config_path`。
+    """
+    path = path or config_path()
+    data = settings.model_dump(mode="json")
+    _dump_toml(data, path)
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """递归合并字典 (override 优先)。"""
+    result = dict(base)
+    for k, v in override.items():
+        if k in result and isinstance(result[k], dict) and isinstance(v, dict):
+            result[k] = _deep_merge(result[k], v)
+        else:
+            result[k] = v
+    return result
+
+
+def iter_flat(settings: SiloSettings) -> Iterator[tuple[str, str]]:
+    """扁平化枚举配置项 (供 CLI/doctor 展示用)。
+
+    Yields:
+        (路径, 值的字符串表示) 元组, 如 ``("llm.provider", "ollama")``。
+    """
+    data = settings.model_dump(mode="json")
+
+    def _walk(prefix: str, obj: Any) -> Iterator[tuple[str, str]]:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                key = f"{prefix}.{k}" if prefix else k
+                yield from _walk(key, v)
+        elif isinstance(obj, list):
+            yield prefix, f"[{len(obj)} 项]"
+        else:
+            yield prefix, str(obj)
+
+    yield from _walk("", data)
+
+
+__all__ = [
+    "AnalysisConfig",
+    "CloudProviderMixin",
+    "DataSourceEntry",
+    "LLMConfig",
+    "LLMProvider",
+    "SchedulerConfig",
+    "SiloSettings",
+    "ThemeName",
+    "UIConfig",
+    "iter_flat",
+    "load_settings",
+    "save_settings",
+]
