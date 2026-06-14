@@ -1,0 +1,248 @@
+"""主窗口 (替代原项目 tkinter widget)。
+
+PySide6 实现:
+- 卡片式待办列表 (可滚动)
+- 待处理文件区
+- 今日会话列表
+- 顶部工具栏 (刷新 / 主题切换 / 设置 / 关闭)
+- 系统托盘集成
+
+线程模型: UI 仅在主线程操作, 后端通过 EventBus 通知。
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from silo.core.config import ThemeName
+from silo.core.repository import Repository
+from silo.scheduler.engine import RefreshResult, Scheduler
+from silo.ui.themes.manager import Palette, generate_qss, get_palette, next_theme
+from silo.ui.widgets.todo_card import TodoCard
+
+log = logging.getLogger(__name__)
+
+
+class MainWindow(QMainWindow):
+    """主窗口。
+
+    Signals:
+        theme_changed(theme): 主题切换
+        refresh_requested(): 用户请求刷新
+        todo_action(todo_id, action): 待办操作 (done/dismiss/view)
+    """
+
+    theme_changed = Signal(str)
+    refresh_requested = Signal()
+    todo_action = Signal(int, str)
+
+    def __init__(
+        self,
+        repo: Repository,
+        scheduler: Scheduler,
+        *,
+        initial_theme: ThemeName | str = ThemeName.MIDNIGHT,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.repo = repo
+        self.scheduler = scheduler
+        self.theme_name = ThemeName(str(initial_theme))
+        self.palette: Palette = get_palette(self.theme_name)
+
+        self.setWindowTitle("思路 Silo")
+        self.setMinimumSize(380, 580)
+        self.setMaximumWidth(520)
+
+        self._todo_cards: list[TodoCard] = []
+        self._build_ui()
+        self._apply_theme()
+        self._refresh_display()
+
+        # 定时刷新 UI (每 30 秒重渲染)
+        self._ui_timer = QTimer(self)
+        self._ui_timer.timeout.connect(self._refresh_display)
+        self._ui_timer.start(30000)
+
+        # 倒计时定时器 (每秒)
+        self._cd_timer = QTimer(self)
+        self._cd_timer.timeout.connect(self._update_countdown)
+        self._cd_timer.start(1000)
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
+
+        # 顶部工具栏
+        layout.addWidget(self._build_header())
+
+        # 滚动内容区
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+
+        self._content = QWidget()
+        self._content_layout = QVBoxLayout(self._content)
+        self._content_layout.setContentsMargins(0, 0, 0, 0)
+        self._content_layout.setSpacing(6)
+        self._content_layout.addStretch()  # 底部弹簧
+
+        scroll.setWidget(self._content)
+        layout.addWidget(scroll, 1)
+
+    def _build_header(self) -> QWidget:
+        header = QFrame()
+        h_layout = QHBoxLayout(header)
+        h_layout.setContentsMargins(0, 0, 0, 0)
+
+        title = QLabel("🛡 思路 Silo")
+        title.setObjectName("title")
+        h_layout.addWidget(title)
+        h_layout.addStretch()
+
+        # 倒计时
+        self._cd_label = QLabel("⏱")
+        self._cd_label.setObjectName("dim")
+        h_layout.addWidget(self._cd_label)
+
+        # 主题切换
+        theme_btn = QPushButton("🎨")
+        theme_btn.setFixedWidth(32)
+        theme_btn.setToolTip("切换主题")
+        theme_btn.clicked.connect(self._cycle_theme)
+        h_layout.addWidget(theme_btn)
+
+        # 刷新
+        refresh_btn = QPushButton("🔄")
+        refresh_btn.setFixedWidth(32)
+        refresh_btn.setToolTip("立即刷新")
+        refresh_btn.clicked.connect(self._on_refresh_clicked)
+        h_layout.addWidget(refresh_btn)
+
+        return header
+
+    def _apply_theme(self) -> None:
+        """应用当前主题的 QSS。"""
+        self.setStyleSheet(generate_qss(self.palette))
+
+    def _cycle_theme(self) -> None:
+        """切换到下一个主题。"""
+        self.theme_name = next_theme(self.theme_name)
+        self.palette = get_palette(self.theme_name)
+        self._apply_theme()
+        self._refresh_display()
+        self.theme_changed.emit(self.theme_name.value)
+        log.info("切换主题: %s", self.theme_name.value)
+
+    def _on_refresh_clicked(self) -> None:
+        """用户点击刷新按钮。"""
+        self._cd_label.setText("刷新中…")
+        self.refresh_requested.emit()
+
+    def _update_countdown(self) -> None:
+        """更新倒计时显示。"""
+        cd = self.scheduler.format_countdown()
+        self._cd_label.setText(f"⏱ {cd}")
+
+    def _refresh_display(self) -> None:
+        """重新渲染内容区。"""
+        # 清空旧卡片
+        while self._content_layout.count() > 1:  # 保留底部 stretch
+            item = self._content_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self._todo_cards.clear()
+
+        # 待办区
+        from silo.core.models import TodoStatus
+
+        todos = self.repo.list_todos(status=(TodoStatus.OPEN,), limit=50)
+        todos.sort(key=lambda t: (t.priority, -t.source_msg_ts))
+
+        if todos:
+            section = QLabel(f"✓ 待办任务 ({len(todos)})")
+            section.setObjectName("section")
+            self._content_layout.insertWidget(self._content_layout.count() - 1, section)
+
+            for td in todos[:20]:
+                card = TodoCard(td, self.palette)
+                card.done_clicked.connect(lambda tid: self.todo_action.emit(tid, "done"))
+                card.dismiss_clicked.connect(lambda tid: self.todo_action.emit(tid, "dismiss"))
+                card.view_context_clicked.connect(lambda tid: self.todo_action.emit(tid, "view"))
+                self._todo_cards.append(card)
+                self._content_layout.insertWidget(self._content_layout.count() - 1, card)
+
+        # 待处理文件区
+        files = self.repo.list_pending_files(limit=20)
+        if files:
+            f_section = QLabel(f"📎 待处理文件 ({len(files)})")
+            f_section.setObjectName("section")
+            self._content_layout.insertWidget(self._content_layout.count() - 1, f_section)
+            for f in files[:8]:
+                label = QLabel(f"📄 {f.file_name[:30]}")
+                label.setObjectName("dim")
+                self._content_layout.insertWidget(self._content_layout.count() - 1, label)
+
+        # 今日会话区
+        now = datetime.now()
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        sessions = self.repo.sessions_since(today_start)
+        if sessions:
+            by_wxid: dict[str, object] = {}
+            for s in sessions:
+                wid = s.source_wxid
+                if wid not in by_wxid or s.window_end > getattr(by_wxid[wid], "window_end", 0):  # type: ignore[arg-type]
+                    by_wxid[wid] = s
+            sorted_sessions = sorted(
+                by_wxid.values(),
+                key=lambda s: getattr(s, "window_end", 0),
+                reverse=True,  # type: ignore[arg-type]
+            )
+            s_section = QLabel(f"📨 今日会话 ({len(sorted_sessions)})")
+            s_section.setObjectName("section")
+            self._content_layout.insertWidget(self._content_layout.count() - 1, s_section)
+            for s in sorted_sessions[:10]:
+                icon = "👥" if getattr(s, "is_group", False) else "💬"
+                name = getattr(s, "source_chat", "") or getattr(s, "source_wxid", "")
+                if len(name) > 16:
+                    name = name[:16] + "…"
+                label = QLabel(f"{icon} {name} · {getattr(s, 'msg_count', 0)}条")
+                label.setObjectName("dim")
+                self._content_layout.insertWidget(self._content_layout.count() - 1, label)
+
+        # 空状态
+        if not todos and not files and not sessions:
+            empty = QLabel("✨ 暂无待办, 享受清静~")
+            empty.setObjectName("dim")
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._content_layout.insertWidget(self._content_layout.count() - 1, empty)
+
+    def on_refresh_finished(self, result: RefreshResult) -> None:
+        """调度器刷新完成回调 (通过 EventBus 或直接连接)。"""
+        self._refresh_display()
+        if result.todos_added > 0:
+            self._cd_label.setText(f"+{result.todos_added} 待办")
+
+    def closeEvent(self, event: object) -> None:  # noqa: N802
+        """关闭事件 -> 最小化到托盘 (由外层控制)。"""
+        super().closeEvent(event)  # type: ignore[arg-type]
+
+
+__all__ = ["MainWindow"]

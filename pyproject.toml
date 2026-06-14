@@ -150,6 +150,8 @@ ignore = [
     "RUF003",   # 同上 (注释)
     "PLW0603",  # global 语句 (单例模式合理使用)
     "PLR1714",  # 合并相等比较 (有时 or 更清晰)
+    "DTZ005",   # datetime.now() naive (UI 时间显示用本地时区, 合理)
+    "DTZ006",   # datetime.fromtimestamp() naive (同上)
     # 以下为本项目合理设计模式的豁免:
     "S608",     # SQL 用 f-string 但全是字面量表名/列名, 无用户输入
     "S314",     # XML 解析用 ElementTree (只解析本地微信数据, 非不可信来源)
@@ -195,6 +197,7 @@ show_error_codes = true
 show_column_numbers = true
 pretty = true
 files = ["src/silo"]
+exclude = ["src/silo/ui/"]  # UI 用 PySide6, 无完整 stub, 单独放宽
 plugins = ["pydantic.mypy"]
 
 # pydantic v2: 修复 Field(default_factory=...) 的类型推断
