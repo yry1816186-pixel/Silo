@@ -197,7 +197,7 @@ def test_parse_messages_from_mock_db(tmp_path: Path) -> None:
     # 文件消息
     file_msg = next(m for m in zhang_window.messages if m.msg_type == MessageType.FILE)
     assert file_msg.file_name == "报告.docx"
-    assert file_msg.file_size == 51200  # noqa: PLR2004
+    assert file_msg.file_size == 51200
 
 
 @pytest.mark.integration

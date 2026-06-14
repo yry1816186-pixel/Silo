@@ -1,0 +1,330 @@
+"""LLM Provider 抽象 + LiteLLM 适配。
+
+通过 LiteLLM 统一 140+ provider, 切换 provider 零代码改动。
+
+支持:
+- 本地: Ollama / LM Studio (OpenAI 兼容端点)
+- 云端: DeepSeek / Qwen / GLM / Moonshot / OpenAI
+
+核心设计:
+- :class:`LLMProvider` 抽象接口 (chat 方法)
+- :func:`create_provider` 工厂, 按 :class:`LLMConfig` 创建
+- 隐私守门: 云端 provider 启用前强制确认
+
+不直接 import LiteLLM (延迟导入, 失败时降级为规则模式)。
+"""
+
+from __future__ import annotations
+
+import abc
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+from silo.core.config import LLMConfig, LLMProvider
+
+log = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# 响应模型
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ChatMessage:
+    """单条聊天消息 (OpenAI 格式)。"""
+
+    role: str  # "system" / "user" / "assistant"
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChatResponse:
+    """LLM 响应。"""
+
+    content: str
+    model: str = ""
+    usage: dict[str, int] | None = None  # prompt_tokens / completion_tokens
+
+
+class LLMError(RuntimeError):
+    """LLM 调用错误。"""
+
+
+class LLMNotConfiguredError(LLMError):
+    """LLM 未配置 (provider=none)。"""
+
+
+class CloudNotConfirmedError(LLMError):
+    """云端 provider 未确认 (数据出本机警告未通过)。"""
+
+
+# ---------------------------------------------------------------------------
+# 抽象接口
+# ---------------------------------------------------------------------------
+
+
+class LLMProviderBase(abc.ABC):
+    """LLM Provider 抽象基类。"""
+
+    @property
+    @abc.abstractmethod
+    def name(self) -> str:
+        """Provider 显示名。"""
+
+    @property
+    @abc.abstractmethod
+    def is_local(self) -> bool:
+        """是否本地推理 (隐私安全)。"""
+
+    @abc.abstractmethod
+    def is_available(self) -> bool:
+        """检测 provider 是否可用 (不抛异常)。"""
+
+    @abc.abstractmethod
+    def chat(
+        self,
+        messages: list[ChatMessage],
+        *,
+        temperature: float = 0.2,
+        max_tokens: int = 600,
+        timeout: int = 120,
+    ) -> ChatResponse:
+        """发送聊天请求。
+
+        Args:
+            messages: 消息列表。
+            temperature: 采样温度。
+            max_tokens: 最大生成 token 数。
+            timeout: 超时秒数。
+
+        Returns:
+            :class:`ChatResponse`。
+
+        Raises:
+            LLMError: 调用失败。
+        """
+
+
+# ---------------------------------------------------------------------------
+# LiteLLM 适配实现
+# ---------------------------------------------------------------------------
+
+
+class LiteLLMProvider(LLMProviderBase):
+    """基于 LiteLLM 的通用 provider 实现。
+
+    支持所有 LiteLLM 兼容的 provider (Ollama/DeepSeek/Qwen/GLM/Moonshot/OpenAI)。
+    """
+
+    def __init__(self, config: LLMConfig) -> None:
+        self.config = config
+        self._client: Any = None  # 延迟初始化
+
+    @property
+    def name(self) -> str:
+        return self.config.provider.value
+
+    @property
+    def is_local(self) -> bool:
+        return self.config.is_local
+
+    def _litellm_model_string(self) -> str:
+        """构造 LiteLLM 的 model 字符串。
+
+        LiteLLM 格式: ``<provider>/<model>`` (如 ``ollama/qwen2.5``, ``deepseek/deepseek-chat``)
+        """
+        provider = self.config.provider
+        model = self.config.model
+        mapping = {
+            LLMProvider.OLLAMA: f"ollama/{model}",
+            LLMProvider.LMSTUDIO: f"openai/{model}",  # LM Studio 是 OpenAI 兼容
+            LLMProvider.DEEPSEEK: f"deepseek/{model}",
+            LLMProvider.QWEN: f"dashscope/{model}",  # 通义千问 via DashScope
+            LLMProvider.GLM: f"zhipu/{model}",  # 智谱 GLM
+            LLMProvider.MOONSHOT: f"moonshot/{model}",
+            LLMProvider.OPENAI: f"openai/{model}",
+        }
+        return mapping.get(provider, model)
+
+    def _build_kwargs(self) -> dict[str, Any]:
+        """构造 LiteLLM 调用参数。"""
+        kwargs: dict[str, Any] = {
+            "model": self._litellm_model_string(),
+        }
+        # 本地 provider: 指定 api_base
+        if self.config.provider == LLMProvider.OLLAMA:
+            kwargs["api_base"] = self.config.host
+        elif self.config.provider == LLMProvider.LMSTUDIO:
+            kwargs["api_base"] = self.config.host or "http://localhost:1234/v1"
+        elif self.config.provider == LLMProvider.OPENAI and self.config.api_base:
+            kwargs["api_base"] = self.config.api_base
+
+        # 云端: 需要 api_key
+        if self.config.is_cloud and self.config.api_key:
+            kwargs["api_key"] = self.config.api_key
+
+        return kwargs
+
+    def is_available(self) -> bool:
+        """检测 provider 是否可用。"""
+        if self.config.provider == LLMProvider.NONE:
+            return False
+        if self.config.is_cloud and not self.config.api_key:
+            return False
+        # 尝试轻量调用 (list models / health check)
+        try:
+            import litellm  # noqa: F401
+
+            return True
+        except ImportError:
+            log.warning("litellm 未安装, LLM 不可用")
+            return False
+
+    def chat(
+        self,
+        messages: list[ChatMessage],
+        *,
+        temperature: float = 0.2,
+        max_tokens: int = 600,
+        timeout: int = 120,
+    ) -> ChatResponse:
+        """调用 LiteLLM 发送聊天请求。"""
+        # 隐私守门: 云端必须已确认
+        if self.config.is_cloud and not self.config.cloud_confirmed:
+            msg = "云端 LLM provider 未确认 (需用户明确同意数据出本机)"
+            raise CloudNotConfirmedError(msg)
+
+        if not self.is_available():
+            msg = f"LLM provider {self.config.provider.value} 不可用"
+            raise LLMNotConfiguredError(msg)
+
+        try:
+            import litellm
+        except ImportError as e:
+            msg = "litellm 未安装"
+            raise LLMError(msg) from e
+
+        # 转换消息格式
+        litellm_messages = [{"role": m.role, "content": m.content} for m in messages]
+        kwargs = self._build_kwargs()
+
+        try:
+            response = litellm.completion(
+                messages=litellm_messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=timeout,
+                **kwargs,
+            )
+        except Exception as e:
+            msg = f"LLM 调用失败 ({self.config.provider.value}): {e}"
+            raise LLMError(msg) from e
+
+        # 解析响应 (LiteLLM 兼容 OpenAI 格式)
+        try:
+            choice = response.choices[0]
+            content = choice.message.content or ""
+            model = getattr(response, "model", self.config.model)
+            usage = None
+            if hasattr(response, "usage") and response.usage:
+                usage = {
+                    "prompt_tokens": getattr(response.usage, "prompt_tokens", 0),
+                    "completion_tokens": getattr(response.usage, "completion_tokens", 0),
+                }
+            return ChatResponse(content=content, model=model, usage=usage)
+        except (AttributeError, IndexError, TypeError) as e:
+            msg = f"LLM 响应解析失败: {e}"
+            raise LLMError(msg) from e
+
+
+# ---------------------------------------------------------------------------
+# 空实现 (provider=none 时, 仅规则模式)
+# ---------------------------------------------------------------------------
+
+
+class NullProvider(LLMProviderBase):
+    """空 provider (未配置 LLM, 仅规则模式)。"""
+
+    @property
+    def name(self) -> str:
+        return "none (规则模式)"
+
+    @property
+    def is_local(self) -> bool:
+        return True
+
+    def is_available(self) -> bool:
+        return False
+
+    def chat(self, messages: list[ChatMessage], **kwargs: Any) -> ChatResponse:
+        msg = "LLM 未配置 (provider=none), 仅规则模式可用"
+        raise LLMNotConfiguredError(msg)
+
+
+# ---------------------------------------------------------------------------
+# 工厂
+# ---------------------------------------------------------------------------
+
+
+def create_provider(config: LLMConfig) -> LLMProviderBase:
+    """根据配置创建 LLM provider。
+
+    Args:
+        config: LLM 配置。
+
+    Returns:
+        :class:`LLMProviderBase` 实例。
+    """
+    if config.provider == LLMProvider.NONE:
+        return NullProvider()
+    return LiteLLMProvider(config)
+
+
+def available_providers() -> list[LLMProvider]:
+    """返回所有支持的 provider 枚举值 (供 UI 展示)。"""
+    return [p for p in LLMProvider if p != LLMProvider.NONE]
+
+
+def provider_display_name(provider: LLMProvider) -> str:
+    """provider 的中文显示名 (供 UI)。"""
+    names = {
+        LLMProvider.NONE: "未配置 (规则模式)",
+        LLMProvider.OLLAMA: "本地 Ollama",
+        LLMProvider.LMSTUDIO: "本地 LM Studio",
+        LLMProvider.DEEPSEEK: "云端 DeepSeek",
+        LLMProvider.QWEN: "云端 通义千问",
+        LLMProvider.GLM: "云端 智谱 GLM",
+        LLMProvider.MOONSHOT: "云端 Kimi (Moonshot)",
+        LLMProvider.OPENAI: "OpenAI 兼容",
+    }
+    return names.get(provider, provider.value)
+
+
+def provider_privacy_warning(provider: LLMProvider) -> str:
+    """provider 的隐私警告文本 (云端时非空)。"""
+    local = {LLMProvider.NONE, LLMProvider.OLLAMA, LLMProvider.LMSTUDIO}
+    if provider in local:
+        return ""
+    return (
+        f"⚠️ 启用 {provider_display_name(provider)} 后, "
+        "消息内容将离开本机发送到云端服务器。"
+        "请确认你了解此风险后再启用。"
+    )
+
+
+__all__ = [
+    "ChatMessage",
+    "ChatResponse",
+    "CloudNotConfirmedError",
+    "LLMError",
+    "LLMNotConfiguredError",
+    "LLMProviderBase",
+    "LiteLLMProvider",
+    "NullProvider",
+    "available_providers",
+    "create_provider",
+    "provider_display_name",
+    "provider_privacy_warning",
+]
