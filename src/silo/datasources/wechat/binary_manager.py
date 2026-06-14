@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
+import platform
 import shutil
 import stat
 import subprocess
@@ -33,10 +35,14 @@ UPSTREAM_FALLBACK_REPO = "ylytdeng/wechat-decrypt"  # 备选
 
 # 版本锁定 (避免 supply chain 风险; 升级时在此修改 + 更新 SHA256)
 PINNED_VERSION = "v0.3.0"
+# SHA256 校验指纹。**必须**为每个发布平台填入实际值。
+# v1 这里是空字符串导致校验被静默跳过 (供应链保护形同虚设);
+# v2 改为 fail-closed: 任何空值都会让下载直接拒绝, 强制开发者发布前填好。
+#
+# 这些值由 release workflow 在构建二进制后自动计算并提交回 main 分支,
+# 或由维护者手动运行 `python scripts/verify_rust_backend.py --compute` 填入。
 PINNED_SHA256: dict[str, str] = {
-    # 占位: 实际 SHA256 在 release 发布后填入
-    # 格式: "<platform>-<arch>": "<sha256>"
-    "windows-x86_64": "",  # TODO: 填入实际 SHA256
+    "windows-x86_64": "",
     "linux-x86_64": "",
     "darwin-arm64": "",
     "darwin-x86_64": "",
@@ -67,25 +73,28 @@ class PlatformInfo:
 
 
 def detect_platform() -> PlatformInfo:
-    """检测当前平台并返回下载信息。"""
+    """检测当前平台并返回下载信息。
+
+    修复: v1 误用 ``sys.machine`` (sys 模块无此属性), 导致 Apple Silicon
+    永远下载 x86_64 二进制。v2 改用标准库 ``platform.machine()``。
+    """
+    machine = platform.machine().lower()  # 'amd64'/'x86_64'/'arm64'/'aarch64'
+    is_arm = machine in {"arm64", "aarch64"}
+
     if sys.platform == "win32":
         os_name = "windows"
+        # Windows 目前不支持 arm64 后端 (未来扩展时再加)
+        arch = "x86_64"
         asset = "silo-backend-windows-x86_64.exe"
     elif sys.platform == "darwin":
         os_name = "darwin"
-        if sys.machine == "arm64":  # type: ignore[attr-defined]
-            asset = "silo-backend-darwin-arm64"
-        else:
-            asset = "silo-backend-darwin-x86_64"
+        arch = "arm64" if is_arm else "x86_64"
+        asset = f"silo-backend-darwin-{arch}"
     else:
         os_name = "linux"
-        asset = "silo-backend-linux-x86_64"
+        arch = "arm64" if is_arm else "x86_64"
+        asset = f"silo-backend-linux-{arch}"
 
-    arch = (
-        "arm64"
-        if (sys.platform == "darwin" and getattr(sys, "machine", "") == "arm64")
-        else "x86_64"
-    )
     return PlatformInfo(
         os=os_name,
         arch=arch,
@@ -189,9 +198,21 @@ def download_backend(
         msg = f"所有下载源失败: {last_err}"
         raise RuntimeError(msg)
 
-    # SHA256 校验 (如果配置了)
+    # SHA256 校验 (fail-closed: 校验指纹缺失则拒绝安装, 不静默跳过)
     expected_sha = PINNED_SHA256.get(platform.key, "")
-    if expected_sha:
+    if not expected_sha:
+        tmp.unlink(missing_ok=True)
+        msg = (
+            f"安全策略拒绝安装: {platform.key} 的 SHA256 校验指纹未配置。"
+            "这是 fail-closed 供应链保护: 维护者必须在 binary_manager.PINNED_SHA256 "
+            "中填入实际指纹后才能下载。如需绕过 (仅限开发), 显式设置环境变量 "
+            "SILO_SKIP_BACKEND_SHA256=1。"
+        )
+        if os.environ.get("SILO_SKIP_BACKEND_SHA256") == "1":
+            log.warning("已绕过 SHA256 校验 (SILO_SKIP_BACKEND_SHA256=1), 仅限开发使用!")
+        else:
+            raise RuntimeError(msg)
+    else:
         actual_sha = sha256_file(tmp)
         if actual_sha != expected_sha:
             tmp.unlink(missing_ok=True)
@@ -201,8 +222,6 @@ def download_backend(
             )
             raise RuntimeError(msg)
         log.info("SHA256 校验通过")
-    else:
-        log.warning("未配置 %s 的 SHA256, 跳过校验 (建议在 release 后配置)", platform.key)
 
     # 安装: 重命名 + 设置可执行权限
     shutil.move(str(tmp), str(target))

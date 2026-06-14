@@ -19,19 +19,22 @@ a = Analysis(
     pathex=["src"],
     binaries=[],
     datas=[
-        # 打包资源 (主题 QSS / 图标等, 目前无外部资源文件)
-        # ("src/silo/ui/resources/*", "silo/ui/resources"),
+        # 打包资源 (主题 QSS / 图标等)
+        ("installer/silo.ico", "."),
     ],
     hiddenimports=[
         # LiteLLM 需要的 provider 子模块
         "litellm",
+        # keyring 后端 (Win Credential Manager)
+        "keyring",
+        "keyring.backends",
         # PySide6 插件
         "PySide6.QtCore",
         "PySide6.QtGui",
         "PySide6.QtWidgets",
         # zstandard
         "zstandard",
-        # 本项目所有子模块 (确保 PyInstaller 识别)
+        # 本项目所有子模块 (R0-R6 全量, 确保 PyInstaller 识别)
         "silo.core",
         "silo.core.config",
         "silo.core.models",
@@ -39,6 +42,9 @@ a = Analysis(
         "silo.core.importance",
         "silo.core.feedback",
         "silo.core.events",
+        "silo.core.due_date",
+        "silo.core.scoring_config",
+        "silo.core.reminder",
         "silo.datasources",
         "silo.datasources.base",
         "silo.datasources.registry",
@@ -47,17 +53,31 @@ a = Analysis(
         "silo.datasources.wechat.message_parser",
         "silo.datasources.wechat.rust_bridge",
         "silo.datasources.wechat.binary_manager",
+        "silo.datasources.wechat.discovery",
         "silo.datasources.manual.backend",
         "silo.llm.provider",
         "silo.llm.prompts",
         "silo.llm.analyzer",
+        "silo.llm.gateway",
+        "silo.llm.errors",
+        "silo.llm.pii",
+        "silo.llm.budget",
+        "silo.llm.eval",
         "silo.scheduler.engine",
         "silo.platform.paths",
         "silo.platform.single_instance",
         "silo.platform.autostart",
+        "silo.platform.tray",
+        "silo.platform.notifications",
+        "silo.platform.updater",
+        "silo.platform.crash_reporter",
+        "silo.platform.secret_store",
         "silo.ui.main_window",
         "silo.ui.themes.manager",
         "silo.ui.widgets.todo_card",
+        "silo.ui.dialogs.settings",
+        "silo.ui.dialogs.wizard",
+        "silo.ui.dialogs.context_viewer",
         "silo.app",
         "silo.cli",
         "silo.cli_handlers",
@@ -106,7 +126,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,  # TODO: 添加应用图标 installer/silo.ico
+    icon="installer/silo.ico",  # R6: 应用图标已生成
 )
 
 coll = COLLECT(

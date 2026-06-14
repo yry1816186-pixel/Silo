@@ -66,10 +66,14 @@ CREATE TABLE IF NOT EXISTS todos (
     source_chat   TEXT DEFAULT '',
     source_wxid   TEXT DEFAULT '',
     source_sender TEXT DEFAULT '',
+    source_sender_id TEXT DEFAULT '',
+    extracted_from_msg_fp TEXT DEFAULT '',
     source_msg_ts INTEGER DEFAULT 0,
     priority      INTEGER DEFAULT 3,
     due_hint      TEXT DEFAULT '',
+    due_at        REAL,
     status        TEXT DEFAULT 'open',
+    confidence    REAL DEFAULT 1.0,
     created_at    REAL NOT NULL,
     updated_at    REAL NOT NULL,
     done_at       REAL
@@ -224,6 +228,20 @@ class Repository:
             cols = {row[1] for row in c.execute("PRAGMA table_info(run_log)").fetchall()}
             if "run_status" not in cols:
                 c.execute("ALTER TABLE run_log ADD COLUMN run_status TEXT DEFAULT 'failed'")
+            # v2 迁移: todos 新增列 (due_at / confidence / source_sender_id / extracted_from_msg_fp)
+            todo_cols = {row[1] for row in c.execute("PRAGMA table_info(todos)").fetchall()}
+            for col, ddl in [
+                ("due_at", "REAL"),
+                ("confidence", "REAL DEFAULT 1.0"),
+                ("source_sender_id", "TEXT DEFAULT ''"),
+                ("extracted_from_msg_fp", "TEXT DEFAULT ''"),
+            ]:
+                if col not in todo_cols:
+                    c.execute(f"ALTER TABLE todos ADD COLUMN {col} {ddl}")
+            # 部分索引: 必须在 due_at 列存在后才能创建 (迁移后)
+            c.execute(
+                "CREATE INDEX IF NOT EXISTS idx_todos_due ON todos(due_at) WHERE due_at IS NOT NULL"
+            )
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -273,20 +291,37 @@ class Repository:
         source_chat: str = "",
         source_wxid: str = "",
         source_sender: str = "",
+        source_sender_id: str = "",
+        extracted_from_msg_fp: str = "",
         source_msg_ts: int = 0,
         priority: Priority | int = Priority.LOW,
         due_hint: str = "",
+        due_at: float | None = None,
+        confidence: float = 1.0,
         status: TodoStatus = TodoStatus.OPEN,
     ) -> bool:
-        """添加待办。指纹冲突则忽略。返回是否新增。"""
+        """添加待办。指纹冲突则忽略。返回是否新增。
+
+        v2: 若 ``due_at`` 未提供但 ``due_hint`` 有内容, 自动尝试解析。
+        """
         now = time.time()
         pri = int(priority)
+        # 自动解析 due_hint → due_at (若调用方未显式给)
+        if due_at is None and due_hint:
+            try:
+                from silo.core.due_date import parse_hint_to_due_at
+
+                due_at = parse_hint_to_due_at(due_hint)
+            except Exception:
+                log.debug("解析 due_hint 失败: %r", due_hint, exc_info=True)
+                due_at = None
         with self._tx() as c:
             cur = c.execute(
                 "INSERT OR IGNORE INTO todos "
                 "(fingerprint,title,detail,source_chat,source_wxid,source_sender,"
-                "source_msg_ts,priority,due_hint,status,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "source_sender_id,extracted_from_msg_fp,source_msg_ts,priority,due_hint,"
+                "due_at,status,confidence,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     fingerprint,
                     title,
@@ -294,10 +329,14 @@ class Repository:
                     source_chat,
                     source_wxid,
                     source_sender,
+                    source_sender_id,
+                    extracted_from_msg_fp,
                     source_msg_ts,
                     pri,
                     due_hint,
+                    due_at,
                     status.value,
+                    confidence,
                     now,
                     now,
                 ),
@@ -356,6 +395,40 @@ class Repository:
                     "UPDATE todos SET status=?, updated_at=? WHERE id=?",
                     (status.value, now, todo_id),
                 )
+
+    def upcoming_due_todos(
+        self,
+        *,
+        within_seconds: float = 86400,
+        limit: int = 50,
+    ) -> list[Todo]:
+        """查询即将到期 (R1 新增, 供 ReminderService 用)。
+
+        返回所有 OPEN 且 due_at 在 [now, now+within_seconds] 区间的待办,
+        按 due_at 升序。
+        """
+        now = time.time()
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT * FROM todos "
+                "WHERE status='open' AND due_at IS NOT NULL "
+                "AND due_at >= ? AND due_at <= ? "
+                "ORDER BY due_at ASC LIMIT ?",
+                (now, now + within_seconds, limit),
+            ).fetchall()
+        return [_row_to_todo(r) for r in rows]
+
+    def overdue_todos(self, *, limit: int = 50) -> list[Todo]:
+        """查询已过期但 OPEN 的待办 (R1 新增)。"""
+        now = time.time()
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT * FROM todos "
+                "WHERE status='open' AND due_at IS NOT NULL AND due_at < ? "
+                "ORDER BY due_at ASC LIMIT ?",
+                (now, limit),
+            ).fetchall()
+        return [_row_to_todo(r) for r in rows]
 
     def age_stale_todos(self, stale_hours: int) -> int:
         """把超期 open 的待办标记 stale。返回标记数量。"""
@@ -683,6 +756,8 @@ class Repository:
 
 
 def _row_to_todo(row: sqlite3.Row) -> Todo:
+    # v2: 新列可能不存在 (老库未迁移完); 用 row.keys() 防御
+    keys = set(row.keys())
     return Todo(
         id=row["id"],
         fingerprint=row["fingerprint"],
@@ -691,10 +766,16 @@ def _row_to_todo(row: sqlite3.Row) -> Todo:
         source_chat=row["source_chat"] or "",
         source_wxid=row["source_wxid"] or "",
         source_sender=row["source_sender"] or "",
+        source_sender_id=row["source_sender_id"] if "source_sender_id" in keys else "",
+        extracted_from_msg_fp=(
+            row["extracted_from_msg_fp"] if "extracted_from_msg_fp" in keys else ""
+        ),
         source_msg_ts=row["source_msg_ts"] or 0,
         priority=Priority(row["priority"]),
         due_hint=row["due_hint"] or "",
+        due_at=row["due_at"] if "due_at" in keys else None,
         status=TodoStatus(row["status"]),
+        confidence=row["confidence"] if "confidence" in keys else 1.0,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         done_at=row["done_at"],

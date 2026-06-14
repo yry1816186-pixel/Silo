@@ -82,8 +82,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_data = sub.add_parser("data", help="数据管理")
     p_data_sub = p_data.add_subparsers(dest="data_cmd", required=False)
     p_data_sub.add_parser("clear-cache", help="清除解密缓存")
-    p_data_sub.add_parser("export", help="导出应用数据库 (脱敏)")
-    p_data_sub.add_parser("reset", help="重置应用数据 (谨慎!)")
+    p_data_sub.add_parser("export", help="导出应用数据 (JSON, 脱敏)")
+    p_imp = p_data_sub.add_parser("import", help="从 JSON 导入数据 (合并模式)")
+    p_imp.add_argument("file", help="要导入的 JSON 文件路径")
+    p_reset = p_data_sub.add_parser("reset", help="重置应用数据 (危险! 自动备份后删除)")
+    p_reset.add_argument("--yes", "-y", action="store_true", help="跳过交互式确认 (用于脚本)")
+    p_reset.add_argument("--no-backup", action="store_true", help="跳过自动备份 (默认会备份)")
+
+    # config —— 配置管理 (脚本/自动化友好)
+    p_cfg = sub.add_parser("config", help="配置管理")
+    p_cfg_sub = p_cfg.add_subparsers(dest="config_cmd", required=False)
+    p_cfg_get = p_cfg_sub.add_parser("get", help="读取配置项")
+    p_cfg_get.add_argument("key", help="点分隔路径 (如 llm.provider)")
+    p_cfg_set = p_cfg_sub.add_parser("set", help="写入配置项")
+    p_cfg_set.add_argument("key", help="点分隔路径")
+    p_cfg_set.add_argument("value", help="新值 (自动按类型转换)")
+    p_cfg_sub.add_parser("list", help="列出所有配置项")
+    p_cfg_sub.add_parser("path", help="打印配置文件路径")
+
+    # upgrade —— 检查并应用更新
+    sub.add_parser("upgrade", help="检查并应用应用更新")
+    sub.add_parser("stop", help="向运行中的实例发送退出命令")
 
     return parser
 
@@ -123,6 +142,18 @@ def dispatch(args: argparse.Namespace) -> int:
         from silo.cli_handlers import cmd_data
 
         return cmd_data(args)
+    if cmd == "config":
+        from silo.cli_handlers import cmd_config
+
+        return cmd_config(args)
+    if cmd == "upgrade":
+        from silo.cli_handlers import cmd_upgrade
+
+        return cmd_upgrade(args)
+    if cmd == "stop":
+        from silo.cli_handlers import cmd_stop
+
+        return cmd_stop(args)
 
     # 默认: 正常启动
     from silo.cli_handlers import cmd_run

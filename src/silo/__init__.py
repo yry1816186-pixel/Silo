@@ -31,7 +31,7 @@ __all__ = [
     "__version__",
 ]
 
-__version__ = "1.0.0a0"
+__version__ = "2.0.0"
 __title__ = "思路 Silo"
 __author__ = "思路 Silo Contributors"
 __license__ = "AGPL-3.0-or-later"

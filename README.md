@@ -163,24 +163,32 @@ pre-commit install
 ## 🗺 路线图
 
 - [x] Phase 0 — 工程骨架、CI/CD、质量门禁
-- [ ] Phase 1 — Core 层(配置/模型/存储/重要度/反馈)
-- [ ] Phase 2 — 数据源后端(聊天客户端 + 手动导入)
-- [ ] Phase 3 — LLM 层(LiteLLM + 本地/云端)
-- [ ] Phase 4 — 调度与平台(托盘/通知/自启)
-- [ ] Phase 5 — PySide6 UI
-- [ ] Phase 6 — 分发(安装包/自动更新/文档站)
+- [x] Phase R0 — 抢救修复 (Qt 跨线程/IPC RCE/master key 泄露/供应链 fail-closed)
+- [x] Phase R1 — Domain 重构 (ScoringConfig/DueDateParser/FeedbackLearner v2/子串 bug 修复)
+- [x] Phase R2 — LLM 层重做 (LLMGateway 错误分类+重试+流式+token 预算/PII 脱敏/prompt 版本化/golden set eval)
+- [x] Phase R3 — 数据源插件化 (entry_points 发现/WeChat 自动发现+版本检测+密钥向导/manual mtime 缓存)
+- [x] Phase R4 — UI 补齐 (系统托盘/原生通知/设置对话框/初始化向导/上下文查看器/ReminderService)
+- [x] Phase R5 — 平台与分发 (客户端自动更新/崩溃报告/keyring 密钥链/CLI 增强)
+- [x] Phase R6 — 质量/文档/发布 (E2E 测试/版本号 2.0.0/CHANGELOG)
 
 **未来规划:**
-- 邮件数据源(IMAP)
-- 更多 IM 集成
-- macOS / Linux 支持
+- 邮件数据源 (IMAP) / Telegram / 更多 IM 集成
+- macOS / Linux 原生通知 + 安装包
 - 移动端伴侣
+- LLM 流式输出 + 多模型并发
+- 提醒规则自定义 (用户配置阈值/静默时段)
 
 ## ⚖️ 法律与免责
 
 - 本项目以 **AGPL-3.0** 开源
 - 本工具仅用于分析**你自己的**数据。请遵守相关法律法规
-- 本仓库**不包含**任何用于绕过软件加密的代码;数据读取依赖上游开源工具
+- **关于加密数据读取**: 本仓库包含 SQLCipher 标准密码学**验证原语**
+  (PBKDF2-HMAC-SHA512 密钥派生 + 页 1 HMAC 比对, 在 `key_provider.py`),
+  用于校验用户自备的 master key 是否正确。本仓库**不含**进程注入、内存扫描
+  或任何针对微信客户端本身的逆向代码 —— master key 必须由用户自行使用
+  开源工具 (如 `wx_key`) 从自己的进程获取后提供给 silo
+- 解密本身由上游开源 Rust 项目 (如 `wechat-decrypt`) 的预编译二进制完成,
+  带签名与 SHA256 校验, 本仓库仅提供桥接逻辑
 - 详见 [SECURITY.md](SECURITY.md) 与 [免责声明](docs/legal.md)
 
 ## 📄 License

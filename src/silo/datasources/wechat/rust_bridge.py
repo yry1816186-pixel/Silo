@@ -100,19 +100,25 @@ def decrypt_databases(
     Raises:
         BackendNotInstalledError: 后端未安装。
         BackendError: 调用失败。
+
+    Note:
+        安全: passphrase 通过 stdin 传入, **绝不**走命令行 argv
+        (避免被进程列表/杀软/EDR/WMI 捕获); 详见 ``--passphrase-stdin`` 约定。
+        后端二进制从 stdin 读取一行 hex, 读完即清空 stdin 缓冲。
     """
     backend = ensure_backend()
     db_dir = Path(db_dir)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # 安全: passphrase 走 stdin, 不出现在 argv 里
+    # (历史上 v1 通过 --passphrase <hex> 暴露在进程列表中, 是密钥泄露风险)
     cmd = [
         str(backend),
         "decrypt",
         "--db-dir",
         str(db_dir),
-        "--passphrase",
-        passphrase_hex,
+        "--passphrase-stdin",  # 改为 stdin 模式: 后端读一行 hex 后清空缓冲
         "--out",
         str(output_dir),
         "--format",
@@ -121,12 +127,14 @@ def decrypt_databases(
     if incremental:
         cmd.append("--incremental")
 
-    log.info("调用 Rust 后端: %s", " ".join(cmd[:4]) + " ...")
-    log.debug("完整命令: %s", " ".join(cmd))
+    # 日志: 永远不打印完整命令 (含路径可能含敏感目录, 但本行无 passphrase)
+    log.info("调用 Rust 后端: decrypt --db-dir %s --out %s", db_dir, output_dir)
+    # 注意: 不再 log.debug 完整命令; passphrase 不在任何 argv/日志路径中
 
     try:
         r = subprocess.run(
             cmd,
+            input=passphrase_hex + "\n",  # 通过 stdin 传递, 子进程读完即丢
             capture_output=True,
             text=True,
             timeout=timeout,

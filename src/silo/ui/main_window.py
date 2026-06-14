@@ -7,15 +7,26 @@ PySide6 实现:
 - 顶部工具栏 (刷新 / 主题切换 / 设置 / 关闭)
 - 系统托盘集成
 
-线程模型: UI 仅在主线程操作, 后端通过 EventBus 通知。
+线程模型 (v2 修复):
+    UI 严格只在主线程操作。后台线程 (如调度器) **绝不**直接调用 widget 方法。
+    旧版直接把 ``scheduler.on_refreshed = window.on_refresh_finished`` 连起来,
+    导致调度器线程跨线程改 QLayout/QLabel, 引发随机 Qt 崩溃
+    (``QObject::setParent`` 断言 / 堆损坏)。
+
+    v2 通过一个 ``QSignalRelay`` 中转对象暴露 ``Signal``,
+    调度器线程调用 ``relay.forward(result)`` (普通 Python 方法),
+    Qt 自动以 :class:`Qt.ConnectionType.QueuedConnection` 跨线程
+    把投递 marshal 回主线程, 在主线程触发 ``relayed`` 信号,
+    再由 ``MainWindow`` 在主线程槽里更新 UI。
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -34,6 +45,23 @@ from silo.ui.themes.manager import Palette, generate_qss, get_palette, next_them
 from silo.ui.widgets.todo_card import TodoCard
 
 log = logging.getLogger(__name__)
+
+
+class _SignalRelay(QObject):
+    """跨线程信号中转器。
+
+    后台线程调用 :meth:`forward` (普通方法, 可在任意线程调用),
+    Qt 自动把信号投递 marshal 到 ``_SignalRelay`` 所在线程 (必须是主线程),
+    在主线程发射 :attr:`relayed`。
+
+    这是修复 v1 "调度器线程直接改 widget" 崩溃的标准 Qt 做法。
+    """
+
+    relayed = Signal(object)  # 携带 RefreshResult
+
+    def forward(self, result: RefreshResult) -> None:
+        """从任意线程调用, 自动 marshal 到主线程。"""
+        self.relayed.emit(result)
 
 
 class MainWindow(QMainWindow):
@@ -68,6 +96,9 @@ class MainWindow(QMainWindow):
         self.setMaximumWidth(520)
 
         self._todo_cards: list[TodoCard] = []
+        # 跨线程信号中转 (在主线程构造, 后台线程通过它 forward)
+        self._refresh_relay = _SignalRelay()
+        self._refresh_relay.relayed.connect(self._on_refresh_finished_main)
         self._build_ui()
         self._apply_theme()
         self._refresh_display()
@@ -81,6 +112,17 @@ class MainWindow(QMainWindow):
         self._cd_timer = QTimer(self)
         self._cd_timer.timeout.connect(self._update_countdown)
         self._cd_timer.start(1000)
+
+    @property
+    def refresh_callback(self) -> Callable[[RefreshResult], None]:
+        """供调度器后台线程安全调用的刷新完成回调。
+
+        返回一个普通可调用对象, 内部用 Qt 信号 marshal 回主线程。
+        用法::
+
+            scheduler.on_refreshed = window.refresh_callback
+        """
+        return self._refresh_relay.forward
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -136,7 +178,39 @@ class MainWindow(QMainWindow):
         refresh_btn.clicked.connect(self._on_refresh_clicked)
         h_layout.addWidget(refresh_btn)
 
+        # 设置 (R4 新增)
+        settings_btn = QPushButton("⚙️")
+        settings_btn.setFixedWidth(32)
+        settings_btn.setToolTip("设置")
+        settings_btn.setAccessibleName("设置按钮")
+        settings_btn.clicked.connect(self._open_settings)
+        h_layout.addWidget(settings_btn)
+
         return header
+
+    def _open_settings(self) -> None:
+        """打开设置对话框 (R4 新增)。"""
+        try:
+            from silo.core.config import load_settings, save_settings
+            from silo.ui.dialogs.settings import SettingsDialog
+
+            settings = load_settings()
+            dlg = SettingsDialog(settings=settings, parent=self)
+            if dlg.exec() == SettingsDialog.DialogCode.Accepted:
+                new_settings = dlg.get_settings()
+                if new_settings is not None:
+                    save_settings(new_settings)
+                    log.info("配置已保存")
+                    # 提示用户重启生效 (热重载复杂, 留给后续)
+                    from PySide6.QtWidgets import QMessageBox
+
+                    QMessageBox.information(
+                        self,
+                        "设置已保存",
+                        "配置已保存。部分更改需要重启 Silo 才能生效。",
+                    )
+        except Exception:
+            log.exception("打开设置对话框失败")
 
     def _apply_theme(self) -> None:
         """应用当前主题的 QSS。"""
@@ -162,7 +236,18 @@ class MainWindow(QMainWindow):
         self._cd_label.setText(f"⏱ {cd}")
 
     def _refresh_display(self) -> None:
-        """重新渲染内容区。"""
+        """重新渲染内容区 (主线程)。
+
+        包裹 try/except: 任何一张卡的渲染异常都不应让 30s 定时器槽崩溃
+        (崩溃会破坏 Qt 的定时器链)。
+        """
+        try:
+            self._refresh_display_impl()
+        except Exception:
+            log.exception("刷新显示失败, 跳过本轮 (UI 保持上一帧)")
+
+    def _refresh_display_impl(self) -> None:
+        """实际重渲染逻辑。"""
         # 清空旧卡片
         while self._content_layout.count() > 1:  # 保留底部 stretch
             item = self._content_layout.takeAt(0)
@@ -174,7 +259,8 @@ class MainWindow(QMainWindow):
         from silo.core.models import TodoStatus
 
         todos = self.repo.list_todos(status=(TodoStatus.OPEN,), limit=50)
-        todos.sort(key=lambda t: (t.priority, -t.source_msg_ts))
+        # 防御: source_msg_ts 可能为 None/0, 排序时用 0 兜底
+        todos.sort(key=lambda t: (t.priority, -(t.source_msg_ts or 0)))
 
         if todos:
             section = QLabel(f"✓ 待办任务 ({len(todos)})")
@@ -234,14 +320,41 @@ class MainWindow(QMainWindow):
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._content_layout.insertWidget(self._content_layout.count() - 1, empty)
 
-    def on_refresh_finished(self, result: RefreshResult) -> None:
-        """调度器刷新完成回调 (通过 EventBus 或直接连接)。"""
+    def _on_refresh_finished_main(self, result: RefreshResult) -> None:
+        """主线程槽: 由 ``_refresh_relay.relayed`` 信号触发。
+
+        旧版 ``on_refresh_finished`` 被调度器后台线程直接调用, 会跨线程改 widget
+        导致 Qt 崩溃; v2 改为通过 :class:`_SignalRelay` marshal 到主线程。
+        """
         self._refresh_display()
+        # 重置 "刷新中…" 提示; 即便没有新增也恢复正常倒计时显示
         if result.todos_added > 0:
             self._cd_label.setText(f"+{result.todos_added} 待办")
+        elif result.error:
+            self._cd_label.setText("⚠ 刷新失败")
+        else:
+            self._cd_label.setText("✓ 已刷新")
+        # 让提示停留 2s 后由 _update_countdown 恢复倒计时
+
+    # 兼容旧调用方: 仍保留公开方法名, 但内部走 relay
+    def on_refresh_finished(self, result: RefreshResult) -> None:
+        """线程安全的刷新完成入口 (任意线程可调用)。"""
+        self._refresh_relay.forward(result)
 
     def closeEvent(self, event: object) -> None:  # noqa: N802
-        """关闭事件 -> 最小化到托盘 (由外层控制)。"""
+        """关闭事件 (R4: 支持最小化到托盘)。
+
+        若外层设置了 ``_minimize_to_tray_on_close = True`` (有托盘时),
+        关闭窗口 = 隐藏到托盘而非退出应用; 否则正常关闭。
+        """
+        if getattr(self, "_minimize_to_tray_on_close", False):
+            from PySide6.QtGui import QCloseEvent
+
+            if isinstance(event, QCloseEvent):
+                event.ignore()  # 阻止真正关闭
+                self.hide()
+                log.info("窗口已最小化到托盘")
+                return
         super().closeEvent(event)  # type: ignore[arg-type]
 
 

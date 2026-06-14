@@ -190,7 +190,7 @@ class LiteLLMProvider(LLMProviderBase):
         max_tokens: int = 600,
         timeout: int = 120,
     ) -> ChatResponse:
-        """调用 LiteLLM 发送聊天请求。"""
+        """调用 LiteLLM 发送聊天请求 (R2: 用细化错误类型)。"""
         # 隐私守门: 云端必须已确认
         if self.config.is_cloud and not self.config.cloud_confirmed:
             msg = "云端 LLM provider 未确认 (需用户明确同意数据出本机)"
@@ -219,11 +219,17 @@ class LiteLLMProvider(LLMProviderBase):
                 **kwargs,
             )
         except Exception as e:
-            msg = f"LLM 调用失败 ({self.config.provider.value}): {e}"
-            raise LLMError(msg) from e
+            # R2: 用细化错误分类, 让 Gateway 能区分 429 / 401 / timeout / context overflow
+            from silo.llm.errors import classify_exception
+
+            raise classify_exception(e, provider=self.config.provider.value) from e
 
         # 解析响应 (LiteLLM 兼容 OpenAI 格式)
         try:
+            if not response.choices:
+                from silo.llm.errors import EmptyResponseError
+
+                raise EmptyResponseError(f"LLM 返回空响应 (provider={self.config.provider.value})")
             choice = response.choices[0]
             content = choice.message.content or ""
             model = getattr(response, "model", self.config.model)
@@ -236,7 +242,7 @@ class LiteLLMProvider(LLMProviderBase):
             return ChatResponse(content=content, model=model, usage=usage)
         except (AttributeError, IndexError, TypeError) as e:
             msg = f"LLM 响应解析失败: {e}"
-            raise LLMError(msg) from e
+            raise LLMError(msg, provider=self.config.provider.value) from e
 
 
 # ---------------------------------------------------------------------------

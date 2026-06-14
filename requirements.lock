@@ -1,0 +1,57 @@
+# Silo v2.0.0 锁定的运行时依赖 (reproducible builds)
+# 生成方式: pip freeze | grep -E "运行时依赖"
+# 升级方式: pip install --upgrade <pkg> && 重新生成
+#
+# 安装: pip install -r requirements.lock
+
+# --- 核心运行时 (与 pyproject.toml [project.dependencies] 对应) ---
+pydantic==2.13.4
+pydantic_core==2.46.4
+pydantic-settings==2.14.1
+zstandard==0.25.0
+pycryptodomex==3.23.0
+litellm==1.89.0
+PySide6==6.11.1
+PySide6_Addons==6.11.1
+PySide6_Essentials==6.11.1
+loguru==0.7.3
+
+# --- keyring (OS 密钥链, 可选但推荐) ---
+# 缺失时优雅降级到 config.toml 明文 (带告警)
+# keyring==25.6.0  # 取消注释安装
+
+# --- 间接依赖 (litellm 拉入, 锁定防漂移) ---
+aiohappyeyeballs==2.6.1
+aiohttp==3.12.13
+aiosignal==1.3.2
+annotated-types==0.7.0
+anyio==4.13.0
+async-timeout==4.0.0  # python<3.11
+attrs==25.4.0
+certifi==2025.1.31
+charset-normalizer==3.4.0
+click==8.1.8
+colorama==0.4.6
+distro==1.9.0
+filelock==3.18.0
+frozenlist==1.5.0
+httpx==0.28.1
+httpcore==1.0.7
+idna==3.10
+jiter==0.8.2
+jsonschema==4.23.0
+multidict==6.1.0
+numpy==2.2.0
+pillow==12.2.0
+propcache==0.2.1
+python-dotenv==1.0.1
+PyYAML==6.0.2
+requests==2.32.3
+shellingham==1.5.4
+shiboken6==6.11.1
+sniffio==1.3.0
+tiktoken==0.9.0
+tokenizers==0.21.0
+typing_extensions==4.12.2
+urllib3==2.3.0
+yarl==1.18.3

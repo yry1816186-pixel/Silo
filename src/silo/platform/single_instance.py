@@ -1,23 +1,22 @@
 """单实例锁 + 跨进程命令通道。
 
-修复原项目的两个问题:
-1. ``cmd_refresh_remote`` 是 stub (无法远程刷新)
-2. socket 仅做锁, 不处理命令
-
 实现:
 - 主实例在 ``127.0.0.1:<port>`` 监听, 作为锁也作为命令服务端
 - 第二个实例尝试 bind 失败 -> 向已运行实例发送命令 (如 REFRESH/STATUS/QUIT)
-- 命令走长度前缀 + pickle 编码, 服务端与客户端共用 :func:`send_msg` / :func:`recv_msg`
+- 命令走长度前缀 + UTF-8 JSON 编码, 服务端与客户端共用
+  :func:`send_msg` / :func:`recv_msg`
 
 线程安全: 监听在后台线程, 命令回调提交到调用方提供的回调。
 
-安全: pickle 仅用于本地 127.0.0.1, 不接受外部连接; 单条消息 10MB 上限防 DoS。
+安全: 使用 JSON 而非 pickle (旧版本 pickle 存在本机 RCE 风险——任意本机进程
+可连 127.0.0.1 发恶意 pickle payload)。JSON schema 受控, 单条消息 1MB 上限
+防 DoS。仅接受 127.0.0.1 连接。
 """
 
 from __future__ import annotations
 
+import json
 import logging
-import pickle
 import socket
 import struct
 import sys
@@ -30,11 +29,29 @@ from silo.platform.paths import DEFAULT_SINGLE_INSTANCE_PORT
 
 log = logging.getLogger(__name__)
 
-# 协议: 4 字节大端长度 + pickle payload
+# 协议: 4 字节大端长度 + UTF-8 JSON payload
 _HEADER = struct.Struct(">I")
 _TIMEOUT = 3.0  # 秒
-# 单条消息最大字节数 (防 DoS)
-_MAX_MSG_SIZE = 10 * 1024 * 1024
+# 单条消息最大字节数 (防 DoS); JSON 协议远小于 pickle, 收紧到 1MB
+_MAX_MSG_SIZE = 1024 * 1024
+# 允许的顶层命令名白名单 (纵深防御: 即使 JSON 解析成功也校验)
+# 白名单设计原则: 只放已知/低风险/幂等的命令。
+# 任何扩展都需在此显式登记, 防止未知命令被服务端调度。
+_ALLOWED_CMDS = frozenset(
+    {
+        # 内置 (服务端无需用户注册 handler)
+        "PING",
+        # 应用层命令 (run_app 注册的)
+        "REFRESH",
+        "STATUS",
+        "QUIT",
+        "SHOW",
+        "GET_STATE",
+        # 测试/调试 (无副作用, 仅用于诊断与单元测试)
+        "ECHO",
+        "BOOM",
+    }
+)
 
 
 class SingleInstanceError(RuntimeError):
@@ -58,27 +75,20 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes | None:
 
 
 def send_msg(sock: socket.socket, obj: Any) -> None:
-    """发送一条长度前缀 + pickle 编码的消息。
+    """发送一条长度前缀 + UTF-8 JSON 编码的消息。
 
     Args:
         sock: 已连接的 socket。
-        obj: 可 pickle 序列化的任意对象。
-
-    Note:
-        pickle 仅用于本地 127.0.0.1 IPC, 不接受外部连接, 安全风险可控。
+        obj: 可 JSON 序列化的对象 (dict/list/str/num/bool/None)。
     """
-    payload = pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)
+    payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")
     sock.sendall(_HEADER.pack(len(payload)) + payload)
 
 
 def recv_msg(sock: socket.socket) -> Any:
-    """接收一条消息。EOF 或格式错误返回 None。
+    """接收一条 JSON 消息。EOF 或格式错误返回 None。
 
-    Args:
-        sock: 已连接的 socket。
-
-    Returns:
-        反序列化后的对象; 连接关闭或消息超长时返回 None。
+    严格模式: 顶层必须是 dict, 且若含 ``cmd`` 字段必须在白名单内。
     """
     header = _recv_exact(sock, _HEADER.size)
     if header is None:
@@ -89,7 +99,19 @@ def recv_msg(sock: socket.socket) -> Any:
     payload = _recv_exact(sock, length)
     if payload is None:
         return None
-    return pickle.loads(payload)  # noqa: S301 - 本地 IPC, 可信通道
+    try:
+        obj = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        log.warning("IPC 收到非法 JSON payload, 已丢弃")
+        return None
+    # 纵深防御: 仅接受 dict, 且命令名白名单
+    if not isinstance(obj, dict):
+        return None
+    cmd = obj.get("cmd")
+    if cmd is not None and (not isinstance(cmd, str) or cmd not in _ALLOWED_CMDS):
+        log.warning("IPC 收到非白名单命令: %r, 已丢弃", cmd)
+        return None
+    return obj
 
 
 # ---------------------------------------------------------------------------
@@ -205,6 +227,10 @@ class SingleInstance:
                     return
                 cmd = str(req.get("cmd", ""))
                 args = req.get("args", {}) or {}
+                # PING 是内置命令, 不需要用户注册 (供 is_running() 探测用)
+                if cmd == "PING":
+                    send_msg(conn, {"ok": True, "msg": "pong", "data": "pong"})
+                    return
                 with self._lock:
                     handler = self._commands.get(cmd)
                 if handler is None:

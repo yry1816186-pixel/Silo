@@ -1,4 +1,4 @@
-"""重要度评分系统 (复用自原项目 ``importance.py``, 算法逐字保留)。
+"""重要度评分系统 (R1 重做)。
 
 核心思想: 不是所有消息都值得分析。通过评分过滤掉噪声,
 只把真正可能包含待办的消息喂给 LLM, 大幅减少误判。
@@ -7,75 +7,155 @@
     1. 会话权重 (``chat_weights`` 表): 0-100, 可被反馈学习调整
     2. 消息分 (实时计算): 基于内容特征 (是否@我/截止时间/广告等)
 
-门槛:
-    - 会话权重 < :data:`CHAT_ANALYZE_THRESHOLD` → 整个会话跳过
-    - 消息分 < :data:`MSG_ANALYZE_THRESHOLD` → 不喂给 LLM
-
-改动 (相对原项目):
-- 接收 :class:`silo.datasources.base.RawMessage` 而非旧 ``Message``
-- 门槛阈值参数化 (从 :class:`AnalysisConfig` 读), 不再硬编码
-- 仍保持纯函数 + 无副作用, 便于测试
+v2 改进:
+    - 所有阈值与信号权重抽到 :class:`ScoringConfig`, 可从配置文件覆盖
+    - **修复 @me 子串匹配 bug**: v1 用 ``self_username in target`` 导致
+      用户名 "Li" 误匹配 "@Lily"; v2 改为精确等值 + 规范化后等值比较
+    - **修复 dismiss pattern 子串匹配 bug**: v1 用 ``pat in norm`` 导致
+      "提交报告" 误杀 "请勿提交报告"; v2 改为 token 重叠率 >= 0.6 才命中
+    - 正则模式按语言切换 (中文 / 英文), 不再写死中文
+    - 仍然纯函数 + 无副作用, 便于测试
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 
 from silo.core.repository import Repository
+from silo.core.scoring_config import ScoringConfig
 from silo.datasources.base import RawMessage
 
 # ---------------------------------------------------------------------------
-# 门槛 (默认值, 可被 AnalysisConfig 覆盖)
+# 向后兼容: 保留模块级阈值常量 (老代码可能 import)
 # ---------------------------------------------------------------------------
 
 CHAT_ANALYZE_THRESHOLD = 10.0  # 会话权重低于此值, 不分析
 MSG_ANALYZE_THRESHOLD = 25  # 消息分低于此值, 不进 LLM
 
-# ---------------------------------------------------------------------------
-# 信号模式 (与原项目完全一致)
-# ---------------------------------------------------------------------------
 
-# @提及当前用户 (最可靠的"与我相关"信号)
-AT_MENTION_RE = re.compile(r"@(?:[A-Za-z\u4e00-\u9fa5][\w\u4e00-\u9fa5]{0,20})")
+def _normalize_id(s: str) -> str:
+    """规范化标识符用于精确比较。
 
-# 老师/领导/权威角色 (从发送者名判断)
-AUTHORITY_RE = re.compile(
-    r"老师|导员|辅导员|教授|主任|院长|书记|班长|组长|经理|老板|教练|师父|师傅"
-)
-
-# 截止时间关键词
-DEADLINE_RE = re.compile(
-    r"(今天|明天|后天|本周|下周|这周|周五|周一|周二|周三|周四|周六|周日|"
-    r"月底|年底|\d{1,2}月\d{1,2}日|\d{1,2}号|截止|deadline|最后期限|"
-    r"上午|下午|晚上|\d{1,2}点|\d{1,2}:\d{2})"
-)
-
-# 动作关键词 (需要"我"去做某事)
-ACTION_RE = re.compile(
-    r"(提交|上交|交一下|发给|发送|回复|确认|完成|做准备|准备|带上|填写|填一下|"
-    r"报名|注册|上传|下载|打印|签字|签一下|检查|修改|更新|联系我|通知大家|"
-    r"记得去|别忘了|赶紧去|尽快)"
-)
-
-# 负信号: 明显不是待办的内容
-AD_RE = re.compile(
-    r"(狂欢|促销|优惠|折扣|秒杀|抢购|福利|红包|抽奖|免费领|点击链接|关注公众号|扫码)"
-)
-FRAGMENT_RE = re.compile(
-    r"^(好[的啊]?|嗯+|行|收到|知道[了啦]?|明白|了解|ok|OK|好|是的|对|嗯嗯|哈哈|"
-    r"66+|牛|厉害|👍|✅|🙏)\s*[！!。~]*$"
-)
-LINK_ONLY_RE = re.compile(r"^https?://\S+$|^[\w\.\-]+\.(com|cn|org|net)\S*$", re.IGNORECASE)
-SYSTEM_MSG_RE = re.compile(r"^(你已添加|以上是打招呼|撤回了一条|拍了拍|开启了朋友验证)")
-
-# 表情包/图片占位
-EMOJI_ONLY_RE = re.compile(r"^(\[表情\]|\[图片\]|\[语音\]|\[视频\]|\[动画表情\])\s*$")
+    去空白、小写、NFKC 归一化 (全角→半角)。
+    用于 @me 与 dismiss pattern 匹配, 避免 "Li" 子串误匹配 "@Lily"。
+    """
+    if not s:
+        return ""
+    s = unicodedata.normalize("NFKC", s).strip().lower()
+    # 去掉所有空白 (处理 "John Smith" / "张 三" 这类名字)
+    return re.sub(r"\s+", "", s)
 
 
-def _normalize_text(text: str) -> str:
-    """归一化文本用于模式匹配。"""
-    return re.sub(r"\s+", "", text.lower().strip())
+def _is_at_me(
+    text: str,
+    *,
+    self_username: str,
+    self_display: str,
+    at_pattern: re.Pattern[str],
+) -> bool:
+    """判断消息文本里是否 @ 了当前用户。
+
+    v2 修复: v1 用 ``self_username in target`` (子串匹配) 导致用户名 "Li"
+    会误匹配 "@Lily" / "@Oliver" 等, 产生大量假正。
+
+    v2 改为: 规范化后的精确等值比较 (允许全角/大小写/空白差异)。
+    """
+    if not self_username and not self_display:
+        return False
+
+    targets = at_pattern.findall(text)
+    if not targets:
+        return False
+
+    norm_user = _normalize_id(self_username)
+    # "me" 是默认占位, 不能用作匹配依据 (否则会匹配到所有 @me 字面量)
+    norm_disp = _normalize_id(self_display) if self_display and self_display != "me" else ""
+
+    for tgt in targets:
+        # findall 可能返回组元组或字符串, 统一取第一个组或整体
+        if isinstance(tgt, tuple):
+            tgt = tgt[0] if tgt else ""  # noqa: PLW2901
+        # 去掉开头的 @
+        if tgt.startswith("@"):
+            tgt = tgt[1:]  # noqa: PLW2901
+        norm_tgt = _normalize_id(tgt)
+        if not norm_tgt:
+            continue
+        # 精确等值比较 (修子串 bug)
+        if norm_user and norm_tgt == norm_user:
+            return True
+        if norm_disp and norm_tgt == norm_disp:
+            return True
+        # 仅当显示名足够长 (>=3 字符) 才允许包含匹配, 避免 "Li" 匹配 "Lily"
+        if norm_disp and len(norm_disp) >= 3 and (norm_disp in norm_tgt or norm_tgt in norm_disp):
+            return True
+
+    return False
+
+
+def _tokenize(s: str) -> set[str]:
+    """粗分词: 按非字母数字汉字字符切分, 用于 dismiss pattern 重叠匹配。
+
+    中文按 2-3 字滑窗, 英文按单词。
+    """
+    if not s:
+        return set()
+    # 英文单词
+    en_tokens = {w.lower() for w in re.findall(r"[A-Za-z]{2,}", s) if len(w) >= 2}
+    # 中文 2-3 字滑窗 (粗粒度)
+    cn_chars = re.findall(r"[\u4e00-\u9fff]", s)
+    cn_tokens: set[str] = set()
+    for n in (2, 3):
+        for i in range(len(cn_chars) - n + 1):
+            cn_tokens.add("".join(cn_chars[i : i + n]))
+    return en_tokens | cn_tokens
+
+
+def _matches_dismiss_pattern(text: str, dismiss_patterns: set[str]) -> tuple[bool, float]:
+    """判断文本是否匹配被忽略过的模式 (token 重叠法 + 否定检测)。
+
+    v2 修复: v1 用 ``pat in norm`` 子串匹配导致 "提交报告" 误杀 "请勿提交报告"。
+    v2 双重保护:
+        1. token 重叠率 >= 0.6 才命中
+        2. 若文本以**否定标记**开头或紧邻 pattern 起始处, 不命中
+           (处理 "请勿X" / "不要X" / "别X" / "无需X" 等语义翻转)
+
+    Returns:
+        (是否命中, 重叠率)
+    """
+    if not dismiss_patterns:
+        return False, 0.0
+
+    norm_text = _normalize_id(text)
+    if not norm_text:
+        return False, 0.0
+
+    # 否定标记 (中文常见) — 出现在文本开头表示语义翻转
+    negation_prefixes = ("请勿", "不要", "不用", "无需", "别", "严禁", "禁止", "切忌", "万万不")
+
+    text_tokens = _tokenize(text)
+
+    best_overlap = 0.0
+    for pat in dismiss_patterns:
+        if not pat:
+            continue
+        norm_pat = _normalize_id(pat)
+        # 否定检测: 若 pattern 出现在文本中且前面紧跟否定词 → 跳过
+        if norm_pat and norm_pat in norm_text:
+            idx = norm_text.find(norm_pat)
+            prefix = norm_text[:idx]
+            if any(neg in prefix for neg in negation_prefixes):
+                continue  # 语义翻转, 不命中
+        pat_tokens = _tokenize(pat)
+        if not pat_tokens:
+            if norm_pat and norm_pat == norm_text[: len(norm_pat)]:
+                return True, 1.0
+            continue
+        overlap = len(text_tokens & pat_tokens) / len(pat_tokens)
+        best_overlap = max(best_overlap, overlap)
+    return best_overlap >= 0.6, best_overlap
 
 
 def score_message(
@@ -86,6 +166,8 @@ def score_message(
     self_display: str = "me",
     chat_weight: float = 50.0,
     dismiss_patterns: set[str] | None = None,
+    *,
+    config: ScoringConfig | None = None,
 ) -> float:
     """给单条消息打分 (0-100)。
 
@@ -97,94 +179,95 @@ def score_message(
         self_display: 当前用户显示名
         chat_weight: 会话权重 (基础分)
         dismiss_patterns: 被忽略过的文本模式 (反馈学习)
+        config: 评分配置 (None 用默认中文配置)
 
     Returns:
         0-100 的分数, 越高越值得分析。
     """
     if not text:
         return 0.0
+    cfg = config or ScoringConfig.for_language("zh-CN")
+    patterns = cfg.patterns
     text_stripped = text.strip()
     if not text_stripped:
         return 0.0
 
     # === 强负信号 (直接 0 分) ===
-    if FRAGMENT_RE.match(text_stripped):
+    if patterns.fragment.match(text_stripped):
         return 0.0
-    if SYSTEM_MSG_RE.match(text_stripped):
+    if patterns.system_msg.match(text_stripped):
         return 0.0
-    if EMOJI_ONLY_RE.match(text_stripped):
+    if patterns.emoji_only.match(text_stripped):
         return 0.0
-    if AD_RE.search(text_stripped) and len(text_stripped) < 80:
+    if patterns.ad.search(text_stripped) and len(text_stripped) < cfg.ad_short_threshold:
         return 0.0
-    # 自己发的消息不分析
-    if sender_display == self_display or sender_display == "me":
+    # 自己发的消息不分析 (精确比较, 避免误判)
+    norm_sender = _normalize_id(sender_display)
+    if norm_sender and norm_sender in {_normalize_id(self_display), "me"}:
         return 0.0
-    # 太短 (1-2 字, 基本是噪声)
-    if len(text_stripped) <= 2:
+    # 太短 (基本是噪声)
+    if len(text_stripped) <= cfg.min_text_length:
         return 0.0
 
     score = 0.0
 
-    # === 会话基础分 (乘以 0.3 作为基础) ===
-    score += chat_weight * 0.3
+    # === 会话基础分 ===
+    score += chat_weight * cfg.chat_weight_factor
 
     # === 正信号 ===
-    # @我 (群聊里最可靠的信号)
-    if is_group and self_username:
-        at_matches = AT_MENTION_RE.findall(text_stripped)
-        for at_target in at_matches:
-            target = at_target[1:]  # 去掉 @
-            if (
-                self_username in target
-                or target in self_username
-                or (
-                    self_display
-                    and self_display != "me"
-                    and (self_display in target or target in self_display)
-                )
-            ):
-                score += 40
-                break
+    # @我 (精确匹配, 修子串 bug)
+    if (
+        is_group
+        and (self_username or self_display)
+        and _is_at_me(
+            text_stripped,
+            self_username=self_username,
+            self_display=self_display,
+            at_pattern=patterns.at_mention,
+        )
+    ):
+        score += cfg.at_mention_bonus
 
     # 老师/领导发的
-    if AUTHORITY_RE.search(sender_display):
-        score += 25
+    if patterns.authority.search(sender_display):
+        score += cfg.authority_bonus
 
     # 含截止时间
-    if DEADLINE_RE.search(text_stripped):
-        score += 20
+    if patterns.deadline.search(text_stripped):
+        score += cfg.deadline_bonus
 
     # 含动作动词
-    if ACTION_RE.search(text_stripped):
-        score += 10
+    if patterns.action.search(text_stripped):
+        score += cfg.action_bonus
 
     # 含问号 (需要回复)
     if "？" in text_stripped or "?" in text_stripped:
-        score += 8
+        score += cfg.question_bonus
 
     # === 负信号 ===
     # 纯链接
-    if LINK_ONLY_RE.match(text_stripped):
-        score -= 40
+    if patterns.link_only.match(text_stripped):
+        score -= cfg.link_only_penalty
     # 广告 (长文本含广告词)
-    if AD_RE.search(text_stripped):
-        score -= 30
-    # 被反馈忽略过的模式
-    norm = _normalize_text(text_stripped)
+    if patterns.ad.search(text_stripped):
+        score -= cfg.ad_penalty
+    # 被反馈忽略过的模式 (token 重叠法, 修子串 bug)
     if dismiss_patterns:
-        for pat in dismiss_patterns:
-            if pat and pat in norm:
-                score -= 35
-                break
-    # 太长 (可能是转发文章, 不是待办)
-    if len(text_stripped) > 400:
-        score -= 15
+        hit, _ = _matches_dismiss_pattern(text_stripped, dismiss_patterns)
+        if hit:
+            score -= cfg.dismiss_pattern_penalty
+    # 太长 (可能是转发文章)
+    if len(text_stripped) > cfg.long_text_threshold:
+        score -= cfg.long_text_penalty
 
     return max(0.0, min(100.0, score))
 
 
 def should_analyze_chat(
-    username: str, is_group: bool, repo: Repository, threshold: float = CHAT_ANALYZE_THRESHOLD
+    username: str,
+    is_group: bool,
+    repo: Repository,
+    threshold: float = CHAT_ANALYZE_THRESHOLD,
 ) -> tuple[bool, float]:
     """判断会话是否值得分析。
 
@@ -211,6 +294,8 @@ def filter_messages(
     repo: Repository,
     source_wxid: str,
     msg_threshold: float = MSG_ANALYZE_THRESHOLD,
+    *,
+    config: ScoringConfig | None = None,
 ) -> list[tuple[RawMessage, float]]:
     """过滤消息, 只保留值得分析的。
 
@@ -221,17 +306,19 @@ def filter_messages(
         chat_weight: 会话权重
         repo: 持久层
         source_wxid: 会话 wxid (用于查反馈规则)
-        msg_threshold: 消息分门槛 (默认 :data:`MSG_ANALYZE_THRESHOLD`)
+        msg_threshold: 消息分门槛
+        config: 评分配置
 
     Returns:
         ``(message, score)`` 元组列表, 只含通过门槛的消息。
     """
+    cfg = config or ScoringConfig.for_language("zh-CN")
     dismiss_patterns = repo.get_dismiss_patterns(source_wxid)
     self_display = "me"  # 数据源层已把自己的 sender_display 设为 "me"
 
     kept: list[tuple[RawMessage, float]] = []
     for m in messages:
-        # 只评分文本和文件消息
+        # 评分文本、文件、链接消息
         if m.msg_type.value not in {"text", "file", "link"}:
             continue
         score = score_message(
@@ -242,11 +329,25 @@ def filter_messages(
             self_display=self_display,
             chat_weight=chat_weight,
             dismiss_patterns=dismiss_patterns,
+            config=cfg,
         )
         if score >= msg_threshold:
             kept.append((m, score))
 
     return kept
+
+
+# 向后兼容: 暴露默认中文模式 (老代码可能 import)
+_DEFAULT_PATTERNS = ScoringConfig.for_language("zh-CN").patterns
+ACTION_RE = _DEFAULT_PATTERNS.action
+AD_RE = _DEFAULT_PATTERNS.ad
+AT_MENTION_RE = _DEFAULT_PATTERNS.at_mention
+AUTHORITY_RE = _DEFAULT_PATTERNS.authority
+DEADLINE_RE = _DEFAULT_PATTERNS.deadline
+EMOJI_ONLY_RE = _DEFAULT_PATTERNS.emoji_only
+FRAGMENT_RE = _DEFAULT_PATTERNS.fragment
+LINK_ONLY_RE = _DEFAULT_PATTERNS.link_only
+SYSTEM_MSG_RE = _DEFAULT_PATTERNS.system_msg
 
 
 __all__ = [

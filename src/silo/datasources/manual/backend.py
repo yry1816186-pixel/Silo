@@ -58,6 +58,9 @@ class ManualDataSource(AbstractDataSource):
     def __init__(self, config: dict[str, Any]) -> None:
         super().__init__(config)
         self.import_file: str = str(config.get("import_file", ""))
+        # R3: mtime 缓存, 避免每次刷新都全文重解析
+        # key = 文件路径, value = (mtime, 解析后的 messages 列表)
+        self._file_cache: dict[str, tuple[float, list[RawMessage]]] = {}
         self.import_dir: str = str(config.get("import_dir", ""))
 
     @classmethod
@@ -161,13 +164,36 @@ class ManualDataSource(AbstractDataSource):
         return list(windows.values()), end_ts
 
     def _read_all_messages(self) -> list[RawMessage]:
-        """读取所有文件的所有消息。"""
+        """读取所有文件的所有消息 (R3: 带 mtime 缓存)。
+
+        v1 每次刷新都全文重解析, 50MB JSON 在每个 tick 都重读;
+        v2 缓存 (path, mtime) → messages, 仅文件变更时重新解析。
+        同时清理已被删除文件的陈旧缓存。
+        """
         msgs: list[RawMessage] = []
+        seen_keys: set[str] = set()
         for f in self._collect_files():
+            cache_key = str(f)
+            seen_keys.add(cache_key)
             try:
-                msgs.extend(self._read_file(f))
-            except Exception as e:
+                mtime = f.stat().st_mtime
+                cached = self._file_cache.get(cache_key)
+                if cached and cached[0] == mtime:
+                    msgs.extend(cached[1])
+                else:
+                    parsed = self._read_file(f)
+                    self._file_cache[cache_key] = (mtime, parsed)
+                    msgs.extend(parsed)
+            except OSError as e:
                 log.warning("读取 %s 失败: %s", f, e)
+                # 文件不存在/不可读, 清缓存
+                self._file_cache.pop(cache_key, None)
+            except Exception as e:
+                log.warning("解析 %s 失败: %s", f, e)
+        # 清理已被删除文件的陈旧缓存 (避免内存泄漏)
+        stale = set(self._file_cache) - seen_keys
+        for key in stale:
+            self._file_cache.pop(key, None)
         return msgs
 
     def _read_file(self, path: Path) -> list[RawMessage]:

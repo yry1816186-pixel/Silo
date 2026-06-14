@@ -87,9 +87,13 @@ def test_cloud_no_api_key_not_available() -> None:
     assert p.is_available() is False
 
 
-@pytest.mark.unit
+@pytest.mark.llm
 def test_chat_success() -> None:
-    """成功的 chat 调用返回 ChatResponse。"""
+    """成功的 chat 调用返回 ChatResponse。
+
+    标 llm: 需要 mock litellm.completion, 而 import litellm 会触发网络探测
+    (model_prices 拉取), 在无网环境会 PendingDeprecationWarning → error。
+    """
     cfg = LLMConfig(provider=LLMProvider.DEEPSEEK, api_key="sk-test", cloud_confirmed=True)
     p = LiteLLMProvider(cfg)
 
@@ -109,14 +113,18 @@ def test_chat_success() -> None:
     assert resp.usage["prompt_tokens"] == 10
 
 
-@pytest.mark.unit
+@pytest.mark.llm
 def test_chat_litellm_failure() -> None:
-    """LiteLLM 调用失败抛 LLMError。"""
+    """LiteLLM 调用失败抛 LLMError (R2: 错误分类后, network error 归为 ProviderUnavailableError)。
+
+    标 llm: import litellm 触发网络探测, 无网环境不稳定。
+    """
     cfg = LLMConfig(provider=LLMProvider.DEEPSEEK, api_key="sk-test", cloud_confirmed=True)
     p = LiteLLMProvider(cfg)
 
     with patch("litellm.completion", side_effect=Exception("network error")):
-        with pytest.raises(LLMError, match="LLM 调用失败"):
+        # R2: provider 现在用 classify_exception, "network error" 归为 ProviderUnavailableError
+        with pytest.raises(LLMError):
             p.chat([ChatMessage(role="user", content="hi")])
 
 

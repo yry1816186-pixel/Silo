@@ -9,9 +9,9 @@
 
 #define MyAppName "思路 Silo"
 #define MyAppNameEn "Silo"
-#define MyAppVersion "1.0.0a0"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "思路 Silo Contributors"
-#define MyAppURL "https://github.com/silo-assistant/silo"
+#define MyAppURL "https://github.com/yry1816186-pixel/Silo"
 #define MyAppExeName "silo.exe"
 
 [Setup]

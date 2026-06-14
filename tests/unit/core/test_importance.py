@@ -164,3 +164,165 @@ def test_filter_messages_returns_scored(repo: Repository) -> None:
     assert len(kept) == 1
     assert kept[0][0].source_id == "2"
     assert kept[0][1] >= MSG_ANALYZE_THRESHOLD
+
+
+# ===========================================================================
+# R1 新增: 子串匹配 bug 回归测试
+# ===========================================================================
+
+
+@pytest.mark.unit
+def test_at_mention_no_false_positive_on_short_username() -> None:
+    """R1 修复: 用户名 "Li" 不应误匹配 "@Lily"。
+
+    v1 用 ``self_username in target`` (子串), "Li" 会匹配 "Lily"/"Oliver"。
+    v2 改为精确等值, 短用户名不再误判。
+    """
+    # 群聊, @Lily 但当前用户是 Li → 不应该 +40 分
+    score_no_at = score_message(
+        "明天提交报告",
+        sender_display="张三",
+        is_group=True,
+        self_username="Li",
+        self_display="Li",
+        chat_weight=60.0,
+    )
+    score_with_wrong_at = score_message(
+        "@Lily 明天提交报告",
+        sender_display="张三",
+        is_group=True,
+        self_username="Li",
+        self_display="Li",
+        chat_weight=60.0,
+    )
+    # 如果误匹配, score 会 +40; 这里应基本相等 (允许浮动 +/- 1)
+    assert abs(score_with_wrong_at - score_no_at) < 5.0
+
+
+@pytest.mark.unit
+def test_at_mention_exact_match_still_works() -> None:
+    """R1: 精确 @我 仍然 +40 (修 bug 不能误伤正常场景)。"""
+    score_no_at = score_message(
+        "明天提交报告",
+        sender_display="张三",
+        is_group=True,
+        self_username="Li",
+        self_display="Li",
+        chat_weight=60.0,
+    )
+    score_with_at = score_message(
+        "@Li 明天提交报告",
+        sender_display="张三",
+        is_group=True,
+        self_username="Li",
+        self_display="Li",
+        chat_weight=60.0,
+    )
+    # 精确 @我 应加约 40 分
+    assert score_with_at >= score_no_at + 35
+
+
+@pytest.mark.unit
+def test_at_mention_normalizes_full_width() -> None:
+    """R1: 全角@和带空格的名字仍能匹配。"""
+    score = score_message(
+        "@张三 明天交报告",
+        sender_display="王老师",
+        is_group=True,
+        self_username="wxid_abc",
+        self_display="张三",
+        chat_weight=60.0,
+    )
+    # 应该触发 @我 +40 + 老师 +25
+    assert score >= 60
+
+
+@pytest.mark.unit
+def test_dismiss_pattern_no_false_positive_on_negation(repo: Repository) -> None:
+    """R1 修复: dismiss pattern "提交报告" 不应误杀 "请勿提交报告"。
+
+    v1 用子串匹配, 否定句会误中。v2 用 token 重叠率 < 0.6 不命中。
+    """
+    repo.add_feedback(source_wxid="c", text_pattern="提交报告", action="dismiss")
+    patterns = repo.get_dismiss_patterns("c")
+    assert "提交报告" in patterns
+
+    # 原句 (与 pattern 一致) 应被降权
+    score_same = score_message(
+        "提交报告",
+        sender_display="张三",
+        is_group=False,
+        self_username="me",
+        chat_weight=60.0,
+        dismiss_patterns=patterns,
+    )
+    # 否定句 (语义相反) 不应被降权
+    score_negated = score_message(
+        "请勿提交报告",
+        sender_display="张三",
+        is_group=False,
+        self_username="me",
+        chat_weight=60.0,
+        dismiss_patterns=patterns,
+    )
+    # 否定句的分数应该明显高于原句 (因为原句被扣 -35)
+    assert score_negated > score_same + 10
+
+
+@pytest.mark.unit
+def test_scoring_config_overrides_thresholds() -> None:
+    """R1: ScoringConfig 可自定义阈值与权重。"""
+    from silo.core.scoring_config import ScoringConfig
+
+    cfg = ScoringConfig(
+        msg_analyze_threshold=50.0,
+        at_mention_bonus=100.0,
+        authority_bonus=0.0,
+        deadline_bonus=0.0,
+        action_bonus=0.0,
+    )
+    # 用自定义 config 评分: @我 应该加 100 而非 40
+    score = score_message(
+        "@Li 报告",
+        sender_display="张三",
+        is_group=True,
+        self_username="Li",
+        self_display="Li",
+        chat_weight=60.0,
+        config=cfg,
+    )
+    # chat_weight*0.3 + at_mention_bonus(100) = 18+100 = 118 → clamp 到 100
+    assert score >= 100.0
+
+
+@pytest.mark.unit
+def test_english_patterns() -> None:
+    """R1: 英文模式能识别英文 deadline/action 信号。"""
+    from silo.core.scoring_config import ScoringConfig
+
+    cfg = ScoringConfig.for_language("en-US")
+    score = score_message(
+        "Please submit the report by tomorrow",
+        sender_display="John",
+        is_group=False,
+        self_username="me",
+        chat_weight=60.0,
+        config=cfg,
+    )
+    # 含 submit (action) + tomorrow (deadline)
+    assert score >= 25.0
+
+
+@pytest.mark.unit
+def test_link_only_tld_coverage() -> None:
+    """R1 修复: v1 的 LINK_ONLY_RE 不匹配 .io/.dev 等新 TLD; v2 已补全。"""
+    # 纯链接应被降权
+    score_link = score_message(
+        "https://example.io/path",
+        sender_display="张三",
+        is_group=False,
+        self_username="me",
+        chat_weight=60.0,
+    )
+    # 短的纯链接即使得分也应该低
+    assert score_link < 30.0

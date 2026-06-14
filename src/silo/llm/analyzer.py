@@ -261,8 +261,17 @@ class Analyzer:
             self._consecutive_failures = 0
         except CloudNotConfirmedError:
             raise
-        except LLMError as e:
-            log.warning("LLM 分析 %s 失败: %s", win.chat_display, e)
+        except Exception as e:
+            # R2: 不仅是 LLMError, 任何 provider 异常都降级 (mock/test/未分类的 SDK 错误)
+            # 而不是让单个会话的失败拖垮整个 analyze 批次
+            from silo.llm.errors import classify_exception
+
+            classified = (
+                e
+                if isinstance(e, LLMError)
+                else classify_exception(e, provider=self.llm_config.provider.value)
+            )
+            log.warning("LLM 分析 %s 失败 (%s): %s", win.chat_display, type(classified).__name__, e)
             self._consecutive_failures += 1
             return []
 

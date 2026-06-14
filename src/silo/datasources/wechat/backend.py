@@ -100,22 +100,78 @@ class WeChatDataSource(AbstractDataSource):
     # ---- 健康检查 ----
 
     def health_check(self) -> HealthReport:
-        """检查数据源是否可用。"""
+        """检查数据源是否可用 (R3: 增强诊断 - 微信运行状态/版本/密钥验证)。"""
+        details: dict[str, Any] = {}
+
+        # 1. db_dir 检查
         if not self.db_dir:
+            # R3: 尝试自动发现
+            from silo.datasources.wechat.discovery import suggest_db_dir
+
+            suggested = suggest_db_dir()
+            if suggested:
+                return HealthReport(
+                    status=HealthStatus.WARNING,
+                    message=f"未配置 db_dir, 但发现可用目录: {suggested}",
+                    details={"suggested_db_dir": str(suggested)},
+                )
             return HealthReport(status=HealthStatus.ERROR, message="未配置 db_dir")
         if not Path(self.db_dir).is_dir():
             return HealthReport(
                 status=HealthStatus.ERROR,
                 message=f"db_dir 不存在: {self.db_dir}",
             )
+        details["db_dir"] = self.db_dir
+
+        # 2. 微信安装/运行状态 (R3 新增)
+        try:
+            from silo.datasources.wechat.discovery import discover
+
+            inst = discover()
+            details["wechat_version"] = inst.version.value
+            details["wechat_running"] = inst.is_running
+            if not inst.found:
+                details["wechat_note"] = "未发现微信安装 (手动配置 db_dir 仍可用)"
+        except Exception:
+            log.debug("微信发现失败 (非致命)", exc_info=True)
+
+        # 3. passphrase 检查 + 验证 (R3 新增)
         if not self.passphrase_hex:
             return HealthReport(
                 status=HealthStatus.WARNING,
-                message="未配置 passphrase_hex, 需要先提取密钥",
+                message="未配置 passphrase_hex, 需要先提取密钥 (用 wx_key 等工具)",
+                details=details,
             )
-        # 检查 Rust 后端
+        # R3: 验证密钥是否正确 (用 key_provider 的 verify_passphrase_against_dbs)
+        try:
+            from silo.datasources.wechat.key_provider import (
+                collect_db_salts,
+                parse_passphrase,
+                verify_passphrase_against_dbs,
+            )
+
+            key = parse_passphrase(self.passphrase_hex)
+            db_files = list(Path(self.db_dir).glob("*.db"))
+            details["db_count"] = len(db_files)
+            if db_files:
+                salts = collect_db_salts([str(p) for p in db_files[:5]])
+                if salts:
+                    ok = verify_passphrase_against_dbs(key, salts)
+                    details["passphrase_valid"] = ok
+                    if not ok:
+                        return HealthReport(
+                            status=HealthStatus.ERROR,
+                            message="passphrase 验证失败 (密钥错误或 db 版本不匹配)",
+                            details=details,
+                        )
+        except Exception as e:
+            details["passphrase_verify_error"] = str(e)
+            # 不阻断, 只记日志 (老版本 db 可能格式不同)
+
+        # 4. 检查 Rust 后端
         try:
             backend_health = rust_bridge.backend_health()
+            details.update(backend_health)
         except Exception as e:
             return HealthReport(
                 status=HealthStatus.ERROR,
@@ -125,12 +181,12 @@ class WeChatDataSource(AbstractDataSource):
             return HealthReport(
                 status=HealthStatus.WARNING,
                 message="Rust 解密后端未安装, 首次使用需下载",
-                details=backend_health,
+                details=details,
             )
         return HealthReport(
             status=HealthStatus.OK,
             message="就绪",
-            details=backend_health,
+            details=details,
         )
 
     # ---- 增量读取 ----

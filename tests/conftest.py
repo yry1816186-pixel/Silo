@@ -52,11 +52,17 @@ def pytest_collection_modifyitems(
     config: pytest.Config,
     items: list[pytest.Item],
 ) -> None:
-    """自动给 ``llm`` 标记的测试加 skip, 除非 ``--run-llm``。"""
+    """自动给 ``llm`` 标记的测试加 skip, 除非 ``--run-llm``。
+
+    注意: 不能用 ``"llm" in item.keywords``, 因为 NodeKeywords 会把
+    测试路径里的目录名 (如 ``tests/unit/llm/``) 也算作 keyword,
+    导致该目录下所有测试 (包括 test_pii/test_budget 等纯单元测试) 被误 skip。
+    正确做法: 用 :meth:`get_closest_marker` 只匹配显式 ``@pytest.mark.llm``。
+    """
     run_llm = config.getoption("--run-llm") or False
     skip_llm = pytest.mark.skip(reason="需要 --run-llm 才跑 LLM 测试")
     for item in items:
-        if "llm" in item.keywords and not run_llm:
+        if item.get_closest_marker("llm") is not None and not run_llm:
             item.add_marker(skip_llm)
 
 

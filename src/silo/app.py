@@ -22,7 +22,7 @@ from silo.datasources.registry import load_builtin_backends, registry
 from silo.llm.analyzer import Analyzer
 from silo.llm.provider import create_provider
 from silo.platform.paths import db_path
-from silo.scheduler.engine import Scheduler
+from silo.scheduler.engine import RefreshResult, Scheduler
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ def create_app() -> Any:
     if app is None:
         app = QApplication(sys.argv)
         app.setApplicationName("思路 Silo")
-        app.setApplicationVersion("1.0.0a0")
+        app.setApplicationVersion("2.0.0")
         app.setOrganizationName("Silo")
     return app
 
@@ -118,6 +118,15 @@ def run_app(settings: SiloSettings | None = None) -> int:
     from silo.ui.main_window import MainWindow
 
     app = create_app()
+
+    # R5: 安装全局崩溃处理器 (未处理异常 → 写本地 crash log + 弹对话框)
+    try:
+        from silo.platform.crash_reporter import install_crash_handler
+
+        install_crash_handler()
+    except Exception:
+        log.debug("崩溃处理器安装失败 (非致命)", exc_info=True)
+
     components = assemble_components(settings)
     scheduler: Scheduler = components["scheduler"]
     repo: Repository = components["repo"]
@@ -129,19 +138,24 @@ def run_app(settings: SiloSettings | None = None) -> int:
         initial_theme=components["settings"].ui.theme,
     )
 
-    # 连接: 刷新请求 -> 调度器
+    # 连接: 刷新请求 -> 调度器 (在后台线程跑, 避免 LLM 阻塞 UI)
+    # 用 threading 而非 QThread 是因为 Scheduler.refresh 内部已自带锁与状态,
+    # 不需要 Qt worker 的取消/进度特性 (那是 R2/R4 才做的事)
     def _do_refresh() -> None:
         import threading
 
         def _run() -> None:
             scheduler.refresh()
 
-        threading.Thread(target=_run, daemon=True).start()
+        threading.Thread(target=_run, name="silo-manual-refresh", daemon=True).start()
 
     window.refresh_requested.connect(_do_refresh)
 
     # 连接: 调度器刷新完成 -> 更新 UI
-    scheduler.on_refreshed = window.on_refresh_finished
+    # 关键 (修复 v1 头号崩溃): 用 MainWindow 暴露的线程安全 relay,
+    # 调度器后台线程调用 ``refresh_callback`` 时会通过 Qt 信号自动 marshal
+    # 到主线程, 不再跨线程操作 widget。
+    scheduler.on_refreshed = window.refresh_callback
 
     # 连接: 待办操作 -> feedback
     def _handle_todo_action(todo_id: int, action: str) -> None:
@@ -152,13 +166,124 @@ def run_app(settings: SiloSettings | None = None) -> int:
         elif action == "dismiss":
             record_todo_dismiss_by_id(repo, todo_id)
         elif action == "view":
-            log.info("查看原文: todo #%d (Phase 5 待实现 context viewer)", todo_id)
+            # R4 实现: 打开上下文查看器
+            todo = repo.get_todo(todo_id)
+            if todo is not None:
+                try:
+                    from silo.ui.dialogs.context_viewer import ContextViewerDialog
+
+                    dlg = ContextViewerDialog(
+                        todo=todo, data_sources=components["data_sources"], parent=window
+                    )
+                    dlg.exec()
+                except Exception:
+                    log.exception("打开上下文查看器失败")
+            else:
+                log.warning("查看原文: todo #%d 不存在", todo_id)
         get_event_bus().publish(EventType.TODOS_UPDATED, todo_id=todo_id, action=action)
 
     window.todo_action.connect(_handle_todo_action)
 
     # 启动调度器
     scheduler.start(run_immediately=True)
+
+    # 注册单实例 IPC 服务端 (修复 v1: serve() 从未被调用导致 cmd_refresh 永远失败)
+    try:
+        from silo.platform.single_instance import SingleInstance
+
+        si = SingleInstance(port=components["settings"].single_instance_port)
+        if si.acquire():
+
+            def _ipc_refresh() -> RefreshResult:
+                return scheduler.refresh()
+
+            def _ipc_status() -> dict[str, object]:
+                return {
+                    "todos_open": len(repo.list_todos(status=None, limit=1)),
+                    "running": scheduler.is_running(),
+                }
+
+            def _ipc_show() -> None:
+                window.show()
+                window.raise_()
+                window.activateWindow()
+
+            si.serve(
+                commands={
+                    "REFRESH": _ipc_refresh,
+                    "STATUS": _ipc_status,
+                    "QUIT": app.quit,
+                    "SHOW": _ipc_show,
+                }
+            )
+            # 把 si 挂在 app 上, 避免 GC
+            app.setProperty("_single_instance", si)  # type: ignore[attr-defined]
+        # 如果 acquire 失败: 理论上不该发生 (cmd_run 入口已检查),
+        # 这里只记日志, 不阻塞启动
+    except Exception:
+        log.exception("单实例 IPC 启动失败, 跳过 (不影响主功能)")
+
+    # ---- R4: 系统托盘 + 原生通知 + 提醒服务 ----
+    from silo.core.models import TodoStatus
+
+    try:
+        from silo.platform.notifications import get_notifier, notify
+        from silo.platform.tray import TrayController
+
+        tray = TrayController(app=app, palette=window.palette)
+        if tray.start():
+            # 托盘信号 -> 主窗口动作
+            tray.show_window_requested.connect(window.show)
+            tray.refresh_requested.connect(window.refresh_requested.emit)
+            tray.quit_requested.connect(app.quit)
+            # 初始 badge
+            open_count = len(repo.list_todos(status=(TodoStatus.OPEN,), limit=999))
+            tray.update_badge(open_count)
+            app.setProperty("_tray", tray)  # type: ignore[attr-defined]
+            get_notifier(tray=tray.tray_icon)
+
+            # 调度器刷新完成时更新 badge + 新待办通知
+            def _update_tray_and_notify(result: RefreshResult) -> None:
+                open_count = len(repo.list_todos(status=(TodoStatus.OPEN,), limit=999))
+                tray.update_badge(open_count)
+                if result.todos_added > 0:
+                    notify(
+                        f"✨ 新增 {result.todos_added} 个待办",
+                        "点击查看",
+                        level="info",
+                    )
+
+            # 注意: window.refresh_callback 已经 marshal 到主线程,
+            # 这里通过包装再叠一层 badge 更新 (仍在主线程)
+            original_callback = window.refresh_callback
+
+            def _combined_callback(result: RefreshResult) -> None:
+                original_callback(result)
+                _update_tray_and_notify(result)
+
+            scheduler.on_refreshed = _combined_callback
+
+            # 关闭窗口默认最小化到托盘 (而非退出)
+            window._minimize_to_tray_on_close = True  # type: ignore[attr-defined]  # noqa: SLF001
+    except Exception:
+        log.exception("托盘/通知启动失败 (不影响主功能)")
+
+    # ---- R4: 提醒服务 (定时扫描 due_at, 发通知) ----
+    try:
+        from PySide6.QtCore import QTimer
+
+        from silo.core.reminder import ReminderService
+        from silo.platform.notifications import notify as _notify_fn
+
+        reminder_svc = ReminderService(repo=repo, notify_fn=_notify_fn)
+        reminder_timer = QTimer()
+        reminder_timer.timeout.connect(reminder_svc.scan_once)
+        reminder_timer.start(reminder_svc._config.scan_interval_seconds * 1000)  # noqa: SLF001
+        app.setProperty("_reminder_timer", reminder_timer)  # type: ignore[attr-defined]
+        # 启动后 5 秒先扫一次
+        QTimer.singleShot(5000, reminder_svc.scan_once)
+    except Exception:
+        log.exception("提醒服务启动失败 (不影响主功能)")
 
     # 显示窗口
     window.show()

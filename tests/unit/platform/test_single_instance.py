@@ -45,26 +45,35 @@ def test_acquire_release(port: int) -> None:
 
 @pytest.mark.unit
 def test_send_command_roundtrip(port: int) -> None:
-    """客户端能向服务端发命令并拿到响应。"""
+    """客户端能向服务端发命令并拿到响应。
+
+    R0 安全修复后: 命令名必须在白名单内。测试用 ECHO (白名单中的测试命令)。
+    """
     si = SingleInstance(port=port)
     assert si.acquire() is True
-    si.serve(commands={"PING": lambda: "pong", "ADD": lambda a, b: a + b})
+    si.serve(commands={"ECHO": lambda **kw: kw})
     try:
         time.sleep(0.1)  # 给服务线程启动时间
+        # PING 是内置命令, 即便用户注册了也会被内置优先处理
         assert send_command("PING", port=port) == "pong"
-        assert send_command("ADD", args={"a": 2, "b": 3}, port=port) == 5
+        assert send_command("ECHO", args={"x": 2, "y": "hi"}, port=port) == {"x": 2, "y": "hi"}
     finally:
         si.release()
 
 
 @pytest.mark.unit
 def test_send_command_unknown(port: int) -> None:
-    """未知命令返回错误。"""
+    """未知命令 (非白名单) 在协议层被拒, 返回错误。
+
+    R0 修复: 旧版返回 "未知命令"; v2 更严格, 非白名单命令直接被丢弃,
+    客户端收到 "响应格式错误"。这是更强的安全保证。
+    """
     si = SingleInstance(port=port)
     si.acquire()
     si.serve(commands={"PING": lambda: "pong"})
     try:
-        with pytest.raises(SingleInstanceError, match="未知命令"):
+        # DOES_NOT_EXIST 不在白名单 -> recv_msg 返回 None -> 报响应格式错误
+        with pytest.raises(SingleInstanceError):
             send_command("DOES_NOT_EXIST", port=port)
     finally:
         si.release()
@@ -126,5 +135,70 @@ def test_protocol_send_recv_msg(port: int) -> None:
         resp = send_command("ECHO", args={"x": 1, "y": "hi"}, port=port)
         assert resp == {"echoed": {"x": 1, "y": "hi"}}
         assert received == [{"x": 1, "y": "hi"}]
+    finally:
+        si.release()
+
+
+@pytest.mark.unit
+def test_rejects_pickle_payload(port: int) -> None:
+    """R0 安全修复: 服务端必须拒绝 pickle payload (本机 RCE 防护)。
+
+    旧版用 ``pickle.loads`` 反序列化, 任意本机进程可连 127.0.0.1 发恶意
+    pickle 触发 RCE。v2 改用 JSON, 此测试用 pickle payload 验证被拒绝。
+    """
+    import pickle
+    import struct
+
+    si = SingleInstance(port=port)
+    si.acquire()
+    si.serve(commands={"REFRESH": lambda: "ok"})
+    try:
+        time.sleep(0.1)
+        # 构造一个 pickle payload (模拟攻击者发的恶意包)
+        evil_payload = pickle.dumps({"cmd": "REFRESH", "args": {}})
+        with socket.create_connection(("127.0.0.1", port), timeout=2.0) as sock:
+            sock.sendall(struct.pack(">I", len(evil_payload)) + evil_payload)
+            # 服务端应识别为非法 JSON, 关闭连接 (recv 返回 b'')
+            data = sock.recv(4096)
+        # 连接被关闭或返回空, 服务端不崩溃
+        assert data == b"" or len(data) < 8
+        # 服务端仍存活: 正常 JSON 命令仍能响应
+        assert send_command("PING", port=port) == "pong"
+    finally:
+        si.release()
+
+
+@pytest.mark.unit
+def test_rejects_non_whitelisted_cmd(port: int) -> None:
+    """R0 安全修复: 非白名单命令在协议层被拒。"""
+    si = SingleInstance(port=port)
+    si.acquire()
+    si.serve(commands={"REFRESH": lambda: "ok"})
+    try:
+        time.sleep(0.1)
+        # 一个不在白名单的命令名
+        with pytest.raises(SingleInstanceError):
+            # SNEAKY 不在 _ALLOWED_CMDS, recv_msg 返回 None -> 客户端报错
+            send_command("SNEAKY", port=port)
+        # 服务端仍存活
+        assert send_command("PING", port=port) == "pong"
+    finally:
+        si.release()
+
+
+@pytest.mark.unit
+def test_ping_works_without_handler(port: int) -> None:
+    """R0 修复: PING 是内置命令, 即便用户没注册 handler 也能响应。
+
+    这修复了 v1 的死代码: is_running() 发 PING 但没人处理 -> 永远返回 False。
+    """
+    si = SingleInstance(port=port)
+    si.acquire()
+    # 不注册任何 handler
+    si.serve(commands={})
+    try:
+        time.sleep(0.1)
+        assert is_running(port=port) is True
+        assert send_command("PING", port=port) == "pong"
     finally:
         si.release()

@@ -33,6 +33,16 @@ class Priority(IntEnum):
         """UI 用的优先级 emoji。"""
         return {1: "🔴", 2: "🟡", 3: "🟢"}.get(self.value, "⚪")
 
+    @property
+    def label_zh(self) -> str:
+        """中文标签。"""
+        return {1: "高", 2: "中", 3: "低"}.get(self.value, "?")
+
+    @property
+    def label_en(self) -> str:
+        """英文标签。"""
+        return {1: "high", 2: "medium", 3: "low"}.get(self.value, "?")
+
 
 class TodoStatus(StrEnum):
     """待办状态。"""
@@ -86,6 +96,12 @@ class Todo(_SiloModel):
     """待办事项 (LLM 提取 + 去重 + 老化)。
 
     指纹字段 ``fingerprint`` 用于去重, 由 source_wxid + 归一化 title 生成。
+
+    v2 新增字段:
+        - ``due_at``: 解析后的结构化截止时间 (Unix 秒, None=无截止时间)
+        - ``confidence``: 提取置信度 (0.0-1.0, 来自 LLM 或规则评分归一)
+        - ``extracted_from_msg_id``: 触发该待办的具体消息指纹 (用于"查看原文")
+        - ``sender_id``: 发送者 id (用于按发送人维度的反馈学习)
     """
 
     id: int | None = None
@@ -95,10 +111,18 @@ class Todo(_SiloModel):
     source_chat: str = ""
     source_wxid: str = ""
     source_sender: str = ""
+    # v2: 发送者 id (与 source_sender 显示名区分, 反馈学习用)
+    source_sender_id: str = ""
+    # v2: 触发该待办的具体消息指纹 (供"查看原文"定位)
+    extracted_from_msg_fp: str = ""
     source_msg_ts: int = 0  # 触发消息时间戳 (Unix 秒)
     priority: Priority = Priority.LOW
     due_hint: str = ""
+    # v2: 解析后的结构化截止时间 (None=未解析出/无截止)
+    due_at: float | None = None
     status: TodoStatus = TodoStatus.OPEN
+    # v2: 提取置信度 (LLM 报告或规则评分归一, 0.0-1.0)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
 
     # 时间戳 (Unix 秒, float)
     created_at: float = Field(default_factory=lambda: datetime.now(tz=UTC).timestamp())
@@ -125,6 +149,13 @@ class Todo(_SiloModel):
     def is_terminal(self) -> bool:
         """是否处于终态 (done/dismissed)。"""
         return self.status in {TodoStatus.DONE, TodoStatus.DISMISSED}
+
+    @property
+    def is_overdue(self) -> bool:
+        """是否已过期 (有 due_at 且早于现在, 且仍 open)。"""
+        if self.due_at is None or not self.is_open:
+            return False
+        return self.due_at < datetime.now(tz=UTC).timestamp()
 
 
 class FileItem(_SiloModel):
