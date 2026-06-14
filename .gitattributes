@@ -1,0 +1,46 @@
+# Git 属性配置
+# https://git-scm.com/docs/gitattributes
+
+# 默认文本文件统一 LF 换行
+* text=auto eol=lf
+
+# Windows 脚本必须 CRLF
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+*.ps1   text eol=crlf
+
+# 二进制文件 (不做行尾转换,避免损坏)
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.icns  binary
+*.pdf   binary
+*.db    binary
+*.sqlite binary
+*.zip   binary
+*.gz    binary
+*.7z    binary
+*.exe   binary
+*.dll   binary
+*.so    binary
+*.dylib binary
+
+# Qt 文件
+*.qss   text eol=lf
+*.ui    text eol=lf
+*.qrc   text eol=lf
+
+# 语言学: GitHub 语言统计 (让 Python 占比不被 docs/scripts 稀释)
+docs/*       linguist-documentation
+*.md         linguist-documentation
+*.yml        linguist-detectable=false
+scripts/*    linguist-vendored
+
+# 导出时排除 (git archive 时不包含)
+.gitattributes export-ignore
+.github       export-ignore
+tests         export-ignore
+docs          export-ignore
+*.md          export-ignore

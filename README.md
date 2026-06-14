@@ -1,0 +1,188 @@
+<div align="center">
+
+# 思路 Silo
+
+**本地优先的智能事务助手**
+
+让本地大模型读懂你的消息流,自动提取待办、文件与会话摘要,桌面常驻提醒。
+数据全程不出本机(除非你显式启用云端)。
+
+[![CI](https://img.shields.io/github/actions/workflow/status/silo-assistant/silo/ci.yml?branch=main&label=CI&logo=github)](docs/actions)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://docs.astral.sh/ruff/)
+[![Coverage](https://img.shields.io/badge/coverage-target%20%3E%3D80%25-green.svg)](tests/)
+
+[功能特性](#-功能特性) ·
+[快速开始](#-快速开始) ·
+[架构](#-架构) ·
+[LLM 提供方](#-llm-提供方) ·
+[文档](#-文档) ·
+[贡献](#-贡献) ·
+[路线图](#-路线图)
+
+</div>
+
+---
+
+## 🌟 这是什么?
+
+**思路 Silo** 是一个运行在你电脑上的智能助手。它会:
+
+1. **增量读取**你授权的数据源(默认支持本地聊天客户端的数据,可选手动物理导入)
+2. 用**本地大模型**(Ollama)在**你自己的机器上**推理,提取真正需要你去做的待办、待处理的文件、会话摘要
+3. 在桌面常驻一个**轻量悬浮窗 + 系统托盘**,重要事项主动提醒
+4. 通过**反馈学习** —— 你点"忽略"或"完成",它会调整权重,越用越懂你
+
+**核心理念:隐私优先、本地推理、绝不发消息。**
+
+## ✨ 功能特性
+
+| 特性 | 说明 |
+|------|------|
+| 🔒 **隐私优先** | 默认全程本地。LLM 推理在你机器上完成,消息内容不发送到任何服务器 |
+| 🧠 **本地 LLM** | 基于 Ollama 自动检测,一键引导拉取模型;可选启用云端 API(DeepSeek/Qwen/GLM/Kimi) |
+| 🎯 **智能提取** | 规则层粗筛 + LLM 语义判断双层机制,重要度评分过滤噪声,宁可漏判绝不误判 |
+| 📋 **待办管理** | 自动去重、老化、优先级标注;支持完成/忽略/查看原文 |
+| 📎 **文件提醒** | 自动识别群文件/接收文件,提示你处理 |
+| 🪟 **桌面常驻** | PySide6 悬浮窗 + 系统托盘 + 原生通知,深色/浅色/午夜三套主题 |
+| 🔄 **反馈学习** | 你忽略/完成的模式会被记住,后续降权,越用越精准 |
+| 🧩 **可插拔数据源** | 抽象 `DataSource` 接口,内置聊天客户端 + 手动导入,未来扩展邮件/IM |
+| 📦 **开箱即用** | 提供 Windows 安装包与便携版,自动更新,支持国内镜像加速 |
+
+## 🚀 快速开始
+
+### 方式一:下载安装包(推荐普通用户)
+
+前往 [Releases](https://github.com/silo-assistant/silo/releases) 下载最新版:
+
+- **`Silo-Setup-x.y.z.exe`** — 安装版(推荐,带自动更新)
+- **`Silo-Portable-x.y.z.zip`** — 便携版(解压即用)
+
+> 🇨🇳 国内访问 GitHub 慢?Releases 页面同时提供阿里云/USTC 镜像下载链接。
+
+### 方式二:从源码运行(开发者)
+
+```powershell
+# 1. 克隆
+git clone https://github.com/silo-assistant/silo.git
+cd silo
+
+# 2. 创建虚拟环境
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 3. 安装(含开发依赖)
+pip install -e ".[dev]"
+
+# 4. 首次运行 —— 初始化向导会引导你完成配置
+python -m silo init
+
+# 5. 启动
+python -m silo
+```
+
+详见 [快速开始文档](docs/getting-started.md)。
+
+## 🏗 架构
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                        PySide6 UI                           │
+│  悬浮窗 · 主窗口 · 设置 · 初始化向导 · 托盘 · 通知            │
+└────────────────────────┬────────────────────────────────────┘
+                         │ Qt 信号/槽 (线程安全)
+┌────────────────────────▼────────────────────────────────────┐
+│                     Scheduler (调度器)                      │
+│  定时刷新 · 事件触发 · 手动触发 · 状态机                     │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+          ┌──────────────┴──────────────┐
+          ▼                             ▼
+┌──────────────────┐          ┌─────────────────────┐
+│  DataSource × N  │          │      LLM 层         │
+│ (可插拔数据源)    │          │  LiteLLM 统一抽象   │
+│                  │          │                     │
+│ • 聊天客户端      │          │ • 本地 Ollama       │
+│ • 手动导入        │          │ • DeepSeek (可选)    │
+│ • 邮件(规划中)   │          │ • Qwen / GLM / Kimi │
+│ • IM (规划中)    │          │   (可选,需显式启用) │
+└────────┬─────────┘          └──────────┬──────────┘
+         │                               │
+         ▼                               ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    Core (领域核心,纯逻辑)                    │
+│  Models · Repository(SQLite) · Importance · Feedback        │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**关键设计原则:**
+- **Core 层零 UI 依赖**,所有业务逻辑可独立测试
+- **数据源可插拔**,聊天客户端只是其中一个后端,通过 `DataSource` 抽象接口隔离
+- **解密层与解密代码分离**,密钥派生算法内置,但具体的内存扫描/偏移由上游 Rust 项目提供(本仓库不含解密代码,降低法律风险)
+- **LLM 通过 LiteLLM 统一抽象**,切换 provider 零代码改动
+
+详见 [架构文档](docs/architecture.md)。
+
+## 🧠 LLM 提供方
+
+| 类型 | 提供方 | 隐私 | 说明 |
+|------|--------|------|------|
+| **本地**(默认) | Ollama | ✅ 全程本机 | 自动检测本地服务,一键引导拉取 `qwen2.5` |
+| 本地 | LM Studio | ✅ 全程本机 | OpenAI 兼容端点 |
+| **云端**(可选) | DeepSeek | ⚠️ 数据出本机 | 性价比最高,启用时强制弹窗提示 |
+| 云端 | Qwen / 通义千问 | ⚠️ 数据出本机 | 阿里 DashScope |
+| 云端 | GLM / 智谱 | ⚠️ 数据出本机 | Z.AI |
+| 云端 | Moonshot / Kimi | ⚠️ 数据出本机 | 长上下文优势 |
+
+> 启用任何云端 provider 前,应用会**强制弹窗**提醒"消息内容将离开本机",由你显式确认。
+
+## 📖 文档
+
+- [快速开始](docs/getting-started.md)
+- [架构设计](docs/architecture.md)
+- [LLM 提供方配置](docs/llm-providers.md)
+- [数据源](docs/data-sources/)
+- [故障排查](docs/troubleshooting.md)
+- [更新日志](CHANGELOG.md)
+
+## 🤝 贡献
+
+欢迎贡献!请先阅读 [贡献指南](CONTRIBUTING.md)。
+
+- 🐛 [报告 Bug](https://github.com/silo-assistant/silo/issues/new?template=bug_report.md)
+- ✨ [提议功能](https://github.com/silo-assistant/silo/issues/new?template=feature_request.md)
+- 💬 [参与讨论](https://github.com/silo-assistant/silo/discussions)
+
+开发前请安装 pre-commit hooks:
+```powershell
+pip install -e ".[dev]"
+pre-commit install
+```
+
+## 🗺 路线图
+
+- [x] Phase 0 — 工程骨架、CI/CD、质量门禁
+- [ ] Phase 1 — Core 层(配置/模型/存储/重要度/反馈)
+- [ ] Phase 2 — 数据源后端(聊天客户端 + 手动导入)
+- [ ] Phase 3 — LLM 层(LiteLLM + 本地/云端)
+- [ ] Phase 4 — 调度与平台(托盘/通知/自启)
+- [ ] Phase 5 — PySide6 UI
+- [ ] Phase 6 — 分发(安装包/自动更新/文档站)
+
+**未来规划:**
+- 邮件数据源(IMAP)
+- 更多 IM 集成
+- macOS / Linux 支持
+- 移动端伴侣
+
+## ⚖️ 法律与免责
+
+- 本项目以 **AGPL-3.0** 开源
+- 本工具仅用于分析**你自己的**数据。请遵守相关法律法规
+- 本仓库**不包含**任何用于绕过软件加密的代码;数据读取依赖上游开源工具
+- 详见 [SECURITY.md](SECURITY.md) 与 [免责声明](docs/legal.md)
+
+## 📄 License
+
+[GNU Affero General Public License v3.0 or later](LICENSE)

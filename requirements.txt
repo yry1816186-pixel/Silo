@@ -1,0 +1,13 @@
+# 思路 Silo — 运行时依赖锁定
+# 由 pyproject.toml [project.dependencies] 派生
+# 安装: pip install -r requirements.txt
+#
+# 完整开发环境: pip install -e ".[dev,build,docs]"
+
+pydantic>=2.7
+pydantic-settings>=2.3
+zstandard>=0.23
+pycryptodomex>=3.20
+litellm>=1.40
+PySide6>=6.7
+loguru>=0.7

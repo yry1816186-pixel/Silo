@@ -1,0 +1,148 @@
+# =============================================================================
+# 思路 Silo — .gitignore
+# =============================================================================
+
+# ---- 敏感数据 (绝不提交) ----
+# 用户密钥、解密产物、个人数据
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+all_keys.json
+*keys.json
+decrypted/
+decoded_images/
+secrets/
+*.key
+*.pem
+
+# 运行时产物
+logs/
+*.log
+*.log.*
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# 虚拟环境
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# 测试与覆盖率
+.pytest_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+.coverage.*
+coverage.xml
+*.cover
+.cache
+nosetests.xml
+
+# 类型检查
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+.rypy_cache/
+
+# ---- 打包与分发 ----
+# PyInstaller
+*.manifest
+*.spec.bak
+
+# Inno Setup 编译产物
+installer/Output/
+installer/*.exe
+!installer/silo-template.iss
+
+# Rust 后端二进制 (CI 下载,不入库)
+src/silo/datasources/wechat/binaries/
+vendor/
+
+# ---- IDE / 编辑器 ----
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.sublime-project
+*.sublime-workspace
+.project
+.classpath
+.settings/
+*.iml
+
+# ---- 操作系统 ----
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+desktop.ini
+$RECYCLE.BIN/
+*.cab
+*.msi
+*.msix
+*.msm
+*.msp
+*.lnk
+
+# ---- 临时与探针文件 ----
+_*.txt
+_probe*.py
+_spec.txt
+_tmp/
+tmp/
+*.tmp
+*.bak
+
+# ---- 文档构建 ----
+site/
+
+# ---- pyenv / poetry ----
+.python-version
+poetry.lock
+
+# ---- Jupyter ----
+.ipynb_checkpoints
+*.ipynb
+
+# ---- 环境/配置 ----
+.env
+.env.local
+.env.*.local
+config.local.toml
+*.local.yaml
