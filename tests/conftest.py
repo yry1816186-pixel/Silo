@@ -108,3 +108,23 @@ def clean_silo_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         if k.startswith("SILO_") or k.startswith("OLLAMA_"):
             monkeypatch.delenv(k, raising=False)
     yield
+
+
+# ---- Repository fixture (跨所有测试可用) ----
+
+
+@pytest.fixture()
+def repo(tmp_path):
+    """提供一个干净的 :class:`Repository` (临时 db)。"""
+    from contextlib import suppress
+
+    from silo.core.repository import Repository
+
+    db = tmp_path / "test.db"
+    r = Repository(db)
+    yield r
+    r.close()
+    # 清理 wal/shm
+    for suffix in ("-wal", "-shm", "-journal"):
+        with suppress(FileNotFoundError):
+            (db.with_suffix(db.suffix + suffix)).unlink()
