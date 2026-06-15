@@ -283,6 +283,19 @@ def extract_key(
             except Exception:  # noqa: BLE001
                 pass
 
+    # 优先用 wechat-dump-rs (成熟 Rust 工具, 快且准; 纯 Python PBKDF2 扫描太慢)
+    try:
+        from silo.datasources.wechat.wdr_backend import extract_key_with_wdr, is_wdr_available
+
+        if is_wdr_available():
+            _log("🔑 优先用 wechat-dump-rs 提取 key (Rust 加速)...")
+            key_hex = extract_key_with_wdr(progress=progress)
+            if key_hex:
+                return key_hex
+            _log("⚠ wechat-dump-rs 未能提取 key, 降级到纯 Python 扫描")
+    except Exception:  # noqa: BLE001
+        log.debug("wechat-dump-rs 集成异常", exc_info=True)
+
     if pid is None:
         pid = find_weixin_pid()
     if pid is None:

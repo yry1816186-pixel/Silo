@@ -339,9 +339,15 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         status_str = "已安装" if health.get("installed") else "未安装"
         ver = health.get("version") or ""
         print(f"Rust 后端:   {status_str} ({health.get('platform')}) {ver}")
-        if not health.get("installed"):
-            # 未安装不是阻塞问题 (用户可能不用微信源), 只提示
-            print("             (未安装不影响其它数据源, 首次用微信源时自动下载)")
+        # wechat-dump-rs (推荐的解密后端)
+        wdr = health.get("wdr_available")
+        wdr_p = health.get("wdr_path") or ""
+        print(f"wechat-dump-rs: {'✓ 已安装' if wdr else '✗ 未安装'} {wdr_p}")
+        if not wdr:
+            print("             (解密微信消息需要此工具, 请下载 wechat-dump-rs.exe)")
+            print("             放到 %APPDATA%/silo/backends/ 或 Downloads/ 目录")
+        if not health.get("installed") and not wdr:
+            print("             (无任何解密后端, 微信消息无法解密)")
     except Exception as e:
         issues.append(f"Rust 后端检查失败: {e}")
 

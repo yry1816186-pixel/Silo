@@ -55,6 +55,8 @@ a = Analysis(
         "silo.datasources.wechat.message_parser",
         "silo.datasources.wechat.rust_bridge",
         "silo.datasources.wechat.binary_manager",
+        "silo.datasources.wechat.wdr_backend",
+        "silo.datasources.wechat.db_decryptor",
         "silo.datasources.wechat.discovery",
         "silo.datasources.manual.backend",
         "silo.llm.provider",
