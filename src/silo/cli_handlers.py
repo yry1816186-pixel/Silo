@@ -99,6 +99,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
                 display_name="微信 (自动配置)",
                 db_dir=result.db_dir,
                 wxid=result.wxid,
+                passphrase_hex=result.key_hex,  # 修复: 之前漏写导致数据源无法解密
             )
         )
         if settings.first_run:
