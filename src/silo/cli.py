@@ -107,6 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     # setup —— 一键自动配置微信 (启动微信 + 提取 key + 验证)
     p_setup = sub.add_parser("setup", help="一键自动配置微信数据源 (自动启动微信+提取密钥)")
     p_setup.add_argument("--db-dir", default=None, help="指定 db_storage 目录 (默认自动发现)")
+    p_setup.add_argument("--wxid", default=None, help="多账号时指定微信账号 wxid (默认最近活跃)")
 
     # companion —— 微信 ↔ Silo 联动启动管理
     p_comp = sub.add_parser("companion", help="管理微信 ↔ Silo 联动启动")

@@ -165,6 +165,7 @@ def _extract_key_from_memory(db_path: str) -> str | None:
 def auto_setup_wechat(
     *,
     db_dir: str | None = None,
+    wxid: str | None = None,
     progress: Callable[[str], None] | None = None,
     timeout: int = 120,
 ) -> SetupResult:
@@ -179,6 +180,7 @@ def auto_setup_wechat(
 
     Args:
         db_dir: 微信 db_storage 目录 (None 自动发现)
+        wxid: G5 多账号场景下指定账号 wxid (None 用最近活跃的主账号)
         progress: 进度回调 (每步调用)
         timeout: 总超时秒数
 
@@ -206,8 +208,26 @@ def auto_setup_wechat(
             result.error = "未找到微信数据目录, 请确认微信已安装并登录过"
             result.elapsed_seconds = time.time() - start
             return result
-        db_dir = str(inst.primary_account.db_storage_dir)
-        result.wxid = inst.primary_account.wxid
+
+        # G5: 多账号选择 —— 若指定 wxid 则匹配, 否则用 primary
+        account = inst.primary_account
+        all_accounts = getattr(inst, "accounts", None) or []
+        if wxid and len(all_accounts) > 1:
+            for acc in all_accounts:
+                if getattr(acc, "wxid", None) == wxid:
+                    account = acc
+                    _log(f"✓ 已选择账号: {wxid}")
+                    break
+            else:
+                _log(f"⚠ 未找到指定账号 {wxid}, 使用默认账号 {account.wxid}")
+        elif len(all_accounts) > 1:
+            _log(
+                f"ℹ 发现 {len(all_accounts)} 个微信账号, 使用最近活跃的: {account.wxid}"
+                " (可用 --wxid 指定)"
+            )
+
+        db_dir = str(account.db_storage_dir)
+        result.wxid = account.wxid
         result.db_dir = db_dir
     else:
         result.db_dir = db_dir

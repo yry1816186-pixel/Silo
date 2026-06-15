@@ -381,7 +381,11 @@ class Repository:
         return _row_to_todo(row) if row else None
 
     def set_todo_status(self, todo_id: int, status: TodoStatus) -> None:
-        """更新待办状态 (自动设置 done_at)。"""
+        """更新待办状态 (自动设置 done_at)。
+
+        G2: 发布 TODOS_UPDATED 事件, 让托盘 badge 即时刷新 (原代码只在
+        调度器 tick 时刷新 badge, 用户标记 DONE 后 badge 要等 60min 才变)。
+        """
         now = time.time()
         done_at = now if status in {TodoStatus.DONE, TodoStatus.DISMISSED} else None
         with self._tx() as c:
@@ -395,6 +399,26 @@ class Repository:
                     "UPDATE todos SET status=?, updated_at=? WHERE id=?",
                     (status.value, now, todo_id),
                 )
+        # G2: 通知事件总线 (非阻塞, 失败不影响写库)
+        try:
+            from silo.core.events import EventType, get_event_bus
+
+            get_event_bus().publish(
+                EventType.TODOS_UPDATED, todo_id=todo_id, status=status.value
+            )
+        except Exception:
+            log.debug("TODOS_UPDATED 事件发布失败", exc_info=True)
+
+    def count_todos(self, *, status: TodoStatus | None = None) -> int:
+        """精确计数 (G2/G8: 原代码用 len(list_todos(limit=999)) 把 >999 的截断成 999)。"""
+        with self._tx() as c:
+            if status is None:
+                row = c.execute("SELECT COUNT(*) AS n FROM todos").fetchone()
+            else:
+                row = c.execute(
+                    "SELECT COUNT(*) AS n FROM todos WHERE status=?", (status.value,)
+                ).fetchone()
+            return int(row["n"]) if row else 0
 
     def upcoming_due_todos(
         self,

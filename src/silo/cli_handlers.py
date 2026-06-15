@@ -46,7 +46,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
         print(f"  {msg}")
 
     db_dir_arg = getattr(args, "db_dir", None)
-    result = auto_setup_wechat(db_dir=db_dir_arg, progress=_progress)
+    wxid_arg = getattr(args, "wxid", None)
+    result = auto_setup_wechat(db_dir=db_dir_arg, wxid=wxid_arg, progress=_progress)
 
     print()
     if not result.ok:

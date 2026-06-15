@@ -106,6 +106,46 @@ def assemble_components(
     }
 
 
+def _maybe_show_wizard(settings: SiloSettings, *, app: Any) -> None:
+    """G3: 首次运行时弹出引导向导。
+
+    触发条件: ``settings.first_run`` 为 True (新用户)。
+    向导完成后写回 settings.first_run = False, 之后不再弹。
+    失败不致命 (无 PySide6 / 向导异常都不影响主窗口)。
+    """
+    if not getattr(settings, "first_run", False):
+        return
+    try:
+        from PySide6.QtCore import QTimer
+
+        from silo.core.config import save_settings
+        from silo.ui.dialogs.wizard import OnboardingWizard
+
+        def _show() -> None:
+            try:
+                wiz = OnboardingWizard()
+                if wiz.exec() == OnboardingWizard.DialogCode.Accepted:
+                    new_settings = wiz.build_settings()
+                    if new_settings is not None:
+                        new_settings.first_run = False
+                        save_settings(new_settings)
+                        log.info("向导完成, 已保存配置")
+                    else:
+                        # 即使用户取消也标记 first_run=False 避免反复弹
+                        settings.first_run = False
+                        save_settings(settings)
+                else:
+                    settings.first_run = False
+                    save_settings(settings)
+            except Exception:
+                log.exception("向导显示失败 (不影响主窗口)")
+
+        # 延迟 800ms 弹出, 让主窗口先渲染
+        QTimer.singleShot(800, _show)
+    except Exception:
+        log.debug("首次运行向导装配失败", exc_info=True)
+
+
 def run_app(settings: SiloSettings | None = None) -> int:
     """启动完整应用 (UI + 调度器)。
 
@@ -252,7 +292,7 @@ def run_app(settings: SiloSettings | None = None) -> int:
 
             # 调度器刷新完成时更新 badge + 新待办通知
             def _update_tray_and_notify(result: RefreshResult) -> None:
-                open_count = len(repo.list_todos(status=(TodoStatus.OPEN,), limit=999))
+                open_count = repo.count_todos(status=TodoStatus.OPEN)  # G8: 不再截断到 999
                 tray.update_badge(open_count)
                 if result.todos_added > 0:
                     notify(
@@ -260,6 +300,21 @@ def run_app(settings: SiloSettings | None = None) -> int:
                         "点击查看",
                         level="info",
                     )
+
+            def _refresh_badge_only(**_kwargs: object) -> None:
+                """G2: todo 状态变更时即时刷新 badge (不等 60min 调度 tick)。"""
+                try:
+                    tray.update_badge(repo.count_todos(status=TodoStatus.OPEN))
+                except Exception:
+                    log.debug("badge 即时刷新失败", exc_info=True)
+
+            # G2: 订阅 TODOS_UPDATED (用户标记 DONE/DISMISSED 后 badge 立即变)
+            try:
+                from silo.core.events import EventType, get_event_bus
+
+                get_event_bus().subscribe(EventType.TODOS_UPDATED, _refresh_badge_only)
+            except Exception:
+                log.debug("TODOS_UPDATED 订阅失败", exc_info=True)
 
             # 注意: window.refresh_callback 已经 marshal 到主线程,
             # 这里通过包装再叠一层 badge 更新 (仍在主线程)
@@ -301,6 +356,9 @@ def run_app(settings: SiloSettings | None = None) -> int:
 
     # 显示窗口
     window.show()
+
+    # G3: 首次运行自动弹引导向导 (原代码只在 silo init 才弹, 新用户直接看到空 UI)
+    _maybe_show_wizard(components["settings"], app=app)
 
     log.info("思路 Silo 已启动")
     return int(app.exec())

@@ -66,6 +66,29 @@ class RefreshResult:
 # ---------------------------------------------------------------------------
 
 
+def _friendly_error(exc: BaseException) -> str:
+    """把底层英文异常转成中文用户友好提示 (G4)。
+
+    覆盖最常见的 LLM/网络/认证/超时类异常, 兜底用原 message。
+    """
+    name = type(exc).__name__
+    msg = str(exc)[:200]
+    lname = name.lower()
+    if "auth" in lname or "apikey" in lname or "api_key" in lname:
+        return "API Key 无效或已过期, 请在设置中重新配置"
+    if "ratelimit" in lname or "rate" in lname:
+        return "请求过于频繁 (速率限制), 稍后将自动重试"
+    if "timeout" in lname or "timed out" in msg.lower():
+        return "请求超时, 请检查网络或 LLM 服务是否可达"
+    if "connection" in lname or "connectionerror" in lname:
+        return "网络连接失败, 请检查网络或本地 LLM 服务是否在运行"
+    if "permission" in lname:
+        return "权限不足 (读取微信内存需管理员权限)"
+    if "json" in lname or "decode" in lname:
+        return f"数据解析失败: {msg}"
+    return f"{name}: {msg}"
+
+
 class Scheduler:
     """管家调度核心。线程安全, 可在后台线程跑。
 
@@ -98,6 +121,7 @@ class Scheduler:
         self._next_run_ts: float = 0.0
         self._last_error: str = ""
         self._last_result: RefreshResult | None = None
+        self._refresh_lock = threading.Lock()  # G1: 重叠保护
 
     # ---- 单次刷新 ----
 
@@ -114,9 +138,19 @@ class Scheduler:
         started = time.time()
         result = RefreshResult(started_at=started)
         bus = get_event_bus()
-        bus.publish(EventType.SCHEDULER_REFRESH_STARTED, initial=initial)
+
+        # G1: 重叠保护 —— 同一时刻只允许一个 refresh (手动刷新 + 调度可能并发,
+        # 不加锁会导致双重 LLM 调用 + 游标 last-writer-wins 竞态)
+        if not self._refresh_lock.acquire(blocking=False):
+            log.info("上一次刷新仍在进行, 跳过本轮 (重叠保护)")
+            result.ok = True
+            result.status = RunStatus.SKIPPED
+            result.error = "skipped: refresh already in progress"
+            return result
 
         try:
+            bus.publish(EventType.SCHEDULER_REFRESH_STARTED, initial=initial)
+
             # 计算抓取窗口
             now = int(time.time())
             last = self.repo.get_state(STATE_LAST_SUCCESS, 0) or 0
@@ -125,9 +159,18 @@ class Scheduler:
                 log.info(
                     "首次/强制运行, 回看 %d 分钟", self.settings.scheduler.initial_lookback_minutes
                 )
+                start_ts = now - lookback
             else:
-                lookback = self.settings.scheduler.fetch_lookback_minutes * 60
-            start_ts = max(last, now - lookback) if last else (now - lookback)
+                # G1: sleep/hibernate 后的补漏 —— 用真实游标 last 作为起点, 不被
+                # fetch_lookback_minutes 截断。否则睡 6h 后 lookback=70min 会覆盖掉
+                # 5h 的消息, 且游标被推进到 now 后永不再抓。
+                start_ts = last
+                gap_min = (now - last) / 60
+                if gap_min > self.settings.scheduler.fetch_lookback_minutes:
+                    log.warning(
+                        "检测到长时间未刷新 (距上次 %.1f 分钟, 可能从睡眠恢复), 从真实游标补漏",
+                        gap_min,
+                    )
             end_ts = now
             result.window_start = start_ts
             result.window_end = end_ts
@@ -138,7 +181,7 @@ class Scheduler:
                 try:
                     windows, _cursor = ds.fetch_incremental(
                         cursor=last if not force else None,
-                        lookback_seconds=lookback,
+                        lookback_seconds=(now - start_ts) if not (initial or force or not last) else lookback,
                     )
                     all_windows.extend(windows)
                     result.msgs += sum(w.msg_count for w in windows)
@@ -197,12 +240,18 @@ class Scheduler:
 
         except Exception as e:
             self._last_error = str(e)
-            result.error = f"{type(e).__name__}: {e}"
+            # G4: 用户可见错误中文化 (底层英文 cryptic → 友好中文)
+            result.error = _friendly_error(e)
             result.status = RunStatus.FAILED
             log.exception("刷新异常")
             self.repo.set_state(STATE_LAST_ERROR, result.error)
             bus.publish(EventType.SCHEDULER_REFRESH_FAILED, error=result.error)
         finally:
+            # G1: 释放重叠保护锁 (无论成功失败)
+            try:
+                self._refresh_lock.release()
+            except RuntimeError:
+                pass  # 未持有 (SKIPPED 路径提前返回)
             result.finished_at = time.time()
             self._last_result = result
 

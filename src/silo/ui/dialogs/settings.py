@@ -152,27 +152,89 @@ class SettingsDialog(QDialog):
         return tab
 
     def _build_datasources_tab(self, settings: SiloSettings) -> QWidget:
+        """G6: 数据源页现在可增删 (原只读, 必须重启跑 init 或手编 TOML)。"""
         tab = QWidget()
         layout = QVBoxLayout(tab)
 
         group = QGroupBox("已配置数据源")
         gl = QVBoxLayout(group)
 
-        if not settings.datasources:
-            gl.addWidget(QLabel("(未配置任何数据源)"))
-        else:
-            for entry in settings.datasources:
-                status = "✓" if entry.enabled else "✗"
-                label = QLabel(f"{status} {entry.backend}: {entry.display_name or '(未命名)'}")
-                gl.addWidget(label)
+        # G6: 用 QListWidget 展示, 支持选中后删除
+        from PySide6.QtWidgets import QListWidget, QListWidgetItem
+
+        self._ds_list = QListWidget()
+        self._ds_entries: list[dict] = [
+            e.model_dump() for e in settings.datasources
+        ]
+        self._refresh_ds_list()
+        gl.addWidget(self._ds_list)
+
+        # 增删按钮行
+        btn_row = QHBoxLayout()
+        self._ds_add_wechat = QPushButton("+ 微信")
+        self._ds_add_manual = QPushButton("+ 手动导入")
+        self._ds_remove = QPushButton("− 删除选中")
+        self._ds_remove.clicked.connect(self._on_remove_datasource)
+        self._ds_add_wechat.clicked.connect(lambda: self._on_add_datasource("wechat"))
+        self._ds_add_manual.clicked.connect(lambda: self._on_add_datasource("manual"))
+        btn_row.addWidget(self._ds_add_wechat)
+        btn_row.addWidget(self._ds_add_manual)
+        btn_row.addStretch()
+        btn_row.addWidget(self._ds_remove)
+        gl.addLayout(btn_row)
 
         layout.addWidget(group)
 
-        hint = QLabel("💡 数据源需通过初始化向导或手动编辑 config.toml 添加")
+        hint = QLabel(
+            "💡 添加微信后建议运行 `silo setup` 自动提取密钥; "
+            "手动导入支持 .json/.csv/.txt (GBK/UTF-8 自动识别)。"
+        )
         hint.setWordWrap(True)
+        hint.setStyleSheet("color: #5DADE2; padding: 4px;")
         layout.addWidget(hint)
         layout.addStretch()
         return tab
+
+    def _refresh_ds_list(self) -> None:
+        """刷新数据源列表显示。"""
+        self._ds_list.clear()
+        for e in self._ds_entries:
+            status = "✓" if e.get("enabled", True) else "✗"
+            item = QListWidgetItem(
+                f"{status} {e['backend']}: {e.get('display_name') or '(未命名)'}"
+            )
+            self._ds_list.addItem(item)
+
+    def _on_add_datasource(self, backend: str) -> None:
+        """G6: 添加数据源。"""
+        if backend == "wechat":
+            self._ds_entries.append(
+                {"backend": "wechat", "enabled": True, "display_name": "微信"}
+            )
+        else:
+            # 手动: 弹文件选择器
+            from PySide6.QtWidgets import QFileDialog
+
+            path, _ = QFileDialog.getExistingDirectory(
+                self, "选择导入文件所在目录"
+            ), None
+            if path:
+                self._ds_entries.append(
+                    {
+                        "backend": "manual",
+                        "enabled": True,
+                        "display_name": "手动导入",
+                        "import_dir": path,
+                    }
+                )
+        self._refresh_ds_list()
+
+    def _on_remove_datasource(self) -> None:
+        """G6: 删除选中的数据源。"""
+        row = self._ds_list.currentRow()
+        if 0 <= row < len(self._ds_entries):
+            del self._ds_entries[row]
+            self._refresh_ds_list()
 
     def _build_companion_tab(self, settings: SiloSettings) -> QWidget:
         """微信联动设置 (F2 新增)。"""
@@ -293,6 +355,10 @@ class SettingsDialog(QDialog):
         # F6: 免打扰时段持久化
         data["ui"]["quiet_hours"] = self._quiet_hours_edit.text().strip()
         data["ui"]["quiet_hours_allow_urgent"] = self._quiet_urgent_check.isChecked()
+
+        # G6: 数据源从可编辑列表读取 (而非原 settings)
+        if hasattr(self, "_ds_entries"):
+            data["datasources"] = self._ds_entries
 
         data["llm"]["provider"] = LLMProvider(self._provider_combo.currentText())
         data["llm"]["model"] = self._model_edit.text().strip()
