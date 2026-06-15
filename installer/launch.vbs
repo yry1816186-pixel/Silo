@@ -1,17 +1,15 @@
 ' 思路 Silo 桌面启动器 (无控制台黑窗)
 '
 ' 双击此文件即启动 Silo GUI, 不会弹出命令行窗口。
-' 用 pythonw.exe (无控制台版 Python) 运行 silo 模块。
 '
-' 启动行为:
-'   - 若已有 Silo 实例在跑, 则激活它的主窗口 (单实例)
-'   - 若微信未运行且开启了联动, Silo 会自动带起微信
-'
-' 本启动器自包含: 自动定位 pythonw.exe, 无需用户配置环境变量。
+' 修复: VBScript 的 WshShell.Environment("Process") 修改不会传递给
+' shell.Run 启动的子进程, 导致 PYTHONPATH 丢失 → import silo 失败 →
+' pythonw 静默崩溃。改用 cmd /c 在同一 shell 里 set + start, 确保环境
+' 变量真正被子进程继承。
 
 Option Explicit
 
-Dim fso, shell, pyDir, pythonw, siloRoot, cmd
+Dim fso, shell, pyDir, pythonw, siloRoot, cmdLine
 
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
@@ -20,9 +18,6 @@ Set shell = CreateObject("WScript.Shell")
 siloRoot = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
 
 ' 2. 定位 pythonw.exe (无控制台版)
-'    优先: 项目内 venv (.venv\Scripts\pythonw.exe)
-'    其次: 系统 PATH 中的 pythonw
-'    兜底: 常见安装路径
 pythonw = ""
 If fso.FileExists(siloRoot & "\.venv\Scripts\pythonw.exe") Then
     pythonw = siloRoot & "\.venv\Scripts\pythonw.exe"
@@ -35,24 +30,22 @@ Else
     If Not fso.FileExists(pythonw) Then
         pythonw = shell.ExpandEnvironmentStrings("%LocalAppData%\Programs\Python\Python312\pythonw.exe")
     End If
-    ' 最后兜底: PATH 查找
     If Not fso.FileExists(pythonw) Then
         pythonw = "pythonw.exe"
     End If
     On Error GoTo 0
 End If
 
-' 3. 启动 (无窗口, 独立进程)
-'    working directory 设为 siloRoot, 确保 src\silo 可被导入
-cmd = """" & pythonw & """ -m silo"
-shell.CurrentDirectory = siloRoot
-' 设置 PYTHONPATH 让 src 目录可被 import
-shell.Environment("Process").Item("PYTHONPATH") = siloRoot & "\src"
-' 开发模式标记 (用 _dev_data 而非 %APPDATA%)
-shell.Environment("Process").Item("SILO_DEV") = "1"
+' 3. 用 cmd /c 包装: 在同一 cmd 进程里 set 环境变量, 再用 start /B 无窗口启动 pythonw
+'    这样环境变量必然被子进程继承 (VBScript Environment 对象的修改不会传递,
+'    但 cmd 内联 set 会在该 cmd 会话内生效, start 继承它)
+cmdLine = "cmd /c set PYTHONPATH=" & siloRoot & "\src" & _
+          " && set SILO_DEV=1" & _
+          " && cd /d """ & siloRoot & """" & _
+          " && start """" /B """ & pythonw & """ -m silo"
 
-' Run: 0=隐藏窗口, False=不等待
-shell.Run cmd, 0, False
+' Run: 0=隐藏窗口 (cmd 本身也不可见), False=不等待
+shell.Run cmdLine, 0, False
 
 Set shell = Nothing
 Set fso = Nothing

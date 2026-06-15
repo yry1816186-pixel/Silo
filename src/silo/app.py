@@ -354,11 +354,25 @@ def run_app(settings: SiloSettings | None = None) -> int:
     except Exception:
         log.exception("提醒服务启动失败 (不影响主功能)")
 
-    # 显示窗口
-    window.show()
+    # 显示窗口 (居中 + 提到最前, 确保 pythonw/多显示器下可见)
+    window.bring_to_front()
 
     # G3: 首次运行自动弹引导向导 (原代码只在 silo init 才弹, 新用户直接看到空 UI)
     _maybe_show_wizard(components["settings"], app=app)
+
+    # 1 秒后再确保一次置顶 (某些 WM 下 activateWindow 需要事件循环跑起来才生效)
+    try:
+        from PySide6.QtCore import QTimer
+
+        def _ensure_visible() -> None:
+            if not window.isVisible():
+                window.show()
+            window.raise_()
+            window.activateWindow()
+
+        QTimer.singleShot(1000, _ensure_visible)
+    except Exception:
+        pass
 
     log.info("思路 Silo 已启动")
     return int(app.exec())

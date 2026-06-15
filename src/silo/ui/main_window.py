@@ -96,6 +96,8 @@ class MainWindow(QMainWindow):
         self.setMaximumWidth(520)
 
         self._todo_cards: list[TodoCard] = []
+        # 启动后居中到主屏幕 (避免窗口跑到屏外/断开的显示器上看不见)
+        self._center_on_screen()
         # 跨线程信号中转 (在主线程构造, 后台线程通过它 forward)
         self._refresh_relay = _SignalRelay()
         self._refresh_relay.relayed.connect(self._on_refresh_finished_main)
@@ -114,6 +116,47 @@ class MainWindow(QMainWindow):
         self._cd_timer = QTimer(self)
         self._cd_timer.timeout.connect(self._update_countdown)
         self._cd_timer.start(1000)
+
+    def _center_on_screen(self) -> None:
+        """把窗口居中到鼠标所在屏幕 (避免窗口跑到屏外/断开的副屏上)。
+
+        修复"界面不显示": Qt 默认在 (0,0) 或上次位置创建窗口, 多显示器/缩放变化
+        时可能落在不可见区域。这里主动定位到光标所在屏幕的可见中心。
+        """
+        try:
+            from PySide6.QtGui import QCursor, QGuiApplication
+
+            screens = QGuiApplication.screens()
+            if not screens:
+                return
+            cursor = QCursor.pos()
+            # 找光标所在的屏幕 (用户当前看着的那块)
+            target = None
+            for sc in screens:
+                if sc.geometry().contains(cursor):
+                    target = sc
+                    break
+            if target is None:
+                target = QGuiApplication.primaryScreen()
+            # availableGeometry = 去掉任务栏的可视区
+            avail = target.availableGeometry()
+            x = avail.x() + (avail.width() - self.width()) // 2
+            y = avail.y() + (avail.height() - self.height()) // 2
+            self.move(max(avail.x(), x), max(avail.y(), y))
+            log.debug("窗口定位到屏幕 %s: (%d,%d)", target.name(), x, y)
+        except Exception:
+            log.debug("屏幕居中失败 (非致命)", exc_info=True)
+
+    def bring_to_front(self) -> None:
+        """把窗口提到最前并激活 (供托盘双击 / 单实例 SHOW 调用)。"""
+        self.show()
+        self.setWindowState(
+            self.windowState() & ~Qt.WindowState.WindowMinimized
+            if hasattr(Qt, "WindowMinimized")
+            else self.windowState()
+        )
+        self.raise_()
+        self.activateWindow()
 
     @property
     def refresh_callback(self) -> Callable[[RefreshResult], None]:
