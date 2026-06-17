@@ -47,7 +47,7 @@ log = logging.getLogger(__name__)
 SUPPORTED_EXTS = {".json", ".jsonl", ".ndjson", ".csv", ".txt"}
 
 
-def _read_text_robust(path: "Path") -> str:
+def _read_text_robust(path: Path) -> str:
     """G4: 健壮读取文本 (UTF-8 → GBK → GB18030 回退)。
 
     Windows 下微信/QQ 导出的中文聊天记录常是 GBK/GB18030,

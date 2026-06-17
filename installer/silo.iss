@@ -2,14 +2,22 @@
 ; 思路 Silo — Inno Setup 安装脚本
 ; =============================================================================
 ; 编译命令 (需安装 Inno Setup):
-;   iscc installer/silo.iss
+;   iscc "/DMyAppVersion=4.0.0" "/DMyAppVersionTag=v4.0.0" installer/silo.iss
 ;
-; 产物: installer/Output/Silo-Setup-x.y.z.exe
+; 产物: dist/Silo-Setup-vx.y.z.exe
 ; =============================================================================
 
 #define MyAppName "思路 Silo"
 #define MyAppNameEn "Silo"
-#define MyAppVersion "3.0.0"
+#ifndef MyAppVersion
+#define MyAppVersion "4.0.0"
+#endif
+#ifndef MyAppVersionTag
+#define MyAppVersionTag "v4.0.0"
+#endif
+#ifndef MyOutputDir
+#define MyOutputDir "..\dist"
+#endif
 #define MyAppPublisher "思路 Silo Contributors"
 #define MyAppURL "https://github.com/yry1816186-pixel/Silo"
 #define MyAppExeName "silo.exe"
@@ -26,8 +34,8 @@ AppUpdatesURL={#MyAppURL}/releases
 DefaultDirName={autopf}\{#MyAppNameEn}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
-OutputDir=Output
-OutputBaseFilename=Silo-Setup-{#MyAppVersion}
+OutputDir={#MyOutputDir}
+OutputBaseFilename=Silo-Setup-{#MyAppVersionTag}
 SetupIconFile=silo.ico
 Compression=lzma2/ultra64
 SolidCompression=yes

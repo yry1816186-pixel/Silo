@@ -9,11 +9,9 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # G1: 调度器重叠保护 + 友好错误
@@ -35,7 +33,7 @@ def test_scheduler_has_overlap_lock() -> None:
         analyzer=None,
     )
     assert hasattr(sched, "_refresh_lock")
-    assert isinstance(sched._refresh_lock, type(threading.Lock()))  # noqa: SLF001
+    assert isinstance(sched._refresh_lock, type(threading.Lock()))
 
 
 @pytest.mark.unit
@@ -50,10 +48,10 @@ def test_friendly_error_localization() -> None:
     assert "API Key" in _friendly_error(FakeAuthError("invalid key"))
 
     # 超时
-    class TimeoutError2(Exception):
+    class CustomTimeoutError(Exception):
         pass
 
-    assert "超时" in _friendly_error(TimeoutError2("timed out"))
+    assert "超时" in _friendly_error(CustomTimeoutError("timed out"))
 
     # 兜底: 保留原信息
     class WeirdError(Exception):
@@ -71,8 +69,8 @@ def test_friendly_error_localization() -> None:
 @pytest.mark.unit
 def test_count_todos_exact(tmp_path: Path) -> None:
     """count_todos 精确计数, 不截断到 999 (G2/G8)。"""
+    from silo.core.models import Priority, TodoStatus
     from silo.core.repository import Repository
-    from silo.core.models import Priority, Todo, TodoStatus
 
     repo = Repository(tmp_path / "test.db")
     # 插入 5 条 OPEN
@@ -97,8 +95,8 @@ def test_count_todos_exact(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_count_todos_large(tmp_path: Path) -> None:
     """大量待办时 count_todos 不会截断 (原 list_todos(limit=999) 会)。"""
-    from silo.core.repository import Repository
     from silo.core.models import Priority, TodoStatus
+    from silo.core.repository import Repository
 
     repo = Repository(tmp_path / "big.db")
     n = 1200
@@ -164,7 +162,7 @@ def test_read_txt_parses_chat(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     ds = ManualDataSource({"import_file": str(txt)})
-    msgs = ds._read_txt(txt)  # noqa: SLF001
+    msgs = ds._read_txt(txt)
     assert len(msgs) >= 2
     contents = [m.text for m in msgs]
     assert any("你好" in c for c in contents)
@@ -195,10 +193,9 @@ def test_auto_setup_accepts_wxid() -> None:
 @pytest.mark.unit
 def test_maybe_show_wizard_no_op_when_not_first_run() -> None:
     """非首次运行时 _maybe_show_wizard 直接返回 (不弹窗)。"""
-    from silo.core.config import SiloSettings
-
     # 只验证函数存在且可调用, 不真正弹窗 (无 QApplication)
     from silo.app import _maybe_show_wizard
+    from silo.core.config import SiloSettings
 
     settings = SiloSettings(first_run=False)
     # 应不抛异常直接返回

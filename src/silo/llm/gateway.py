@@ -225,11 +225,8 @@ class LLMGateway:
 
         # 3. 重试循环
         cfg = self.gateway_config
-        params = {
-            "temperature": temperature if temperature is not None else self.config.temperature,
-            "max_tokens": max_tokens,
-            "timeout": timeout if timeout is not None else self.config.timeout_seconds,
-        }
+        request_temperature = temperature if temperature is not None else self.config.temperature
+        request_timeout = timeout if timeout is not None else self.config.timeout_seconds
 
         self._emit_call_started(len(effective_messages))
 
@@ -239,7 +236,12 @@ class LLMGateway:
 
         for attempt in range(cfg.max_retries + 1):
             try:
-                response = self.provider.chat(current_messages, **params)
+                response = self.provider.chat(
+                    current_messages,
+                    temperature=request_temperature,
+                    max_tokens=current_max_tokens,
+                    timeout=request_timeout,
+                )
                 # 4. 空响应检查
                 if not response.content:
                     raise EmptyResponseError("LLM 返回空响应 (可能被内容过滤)")
@@ -279,7 +281,6 @@ class LLMGateway:
                     shrink = max(2, int(len(current_messages) * cfg.context_shrink_factor))
                     current_messages = current_messages[:shrink]
                     current_max_tokens = max(100, current_max_tokens // 2)
-                    params["max_tokens"] = current_max_tokens
                     log.warning("上下文超长, 缩减到 %d 条消息重试", shrink)
                     last_exc = e
                     continue

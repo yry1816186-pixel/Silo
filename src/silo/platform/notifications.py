@@ -22,7 +22,7 @@ import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QSystemTrayIcon
@@ -58,16 +58,15 @@ class _NotifyRelay:
     """
 
     def __init__(self) -> None:
-        self._initialized = False
+        self._initialized: bool = False
         self._lock = threading.Lock()
+        self._obj: Any | None = None
 
     def _ensure_init(self) -> None:
         """惰性初始化 QObject + Signal (需 QApplication 已存在)。"""
         if self._initialized:
             return
         with self._lock:
-            if self._initialized:
-                return
             try:
                 from PySide6.QtCore import QObject, Signal
 
@@ -87,7 +86,9 @@ class _NotifyRelay:
         if not self._initialized:
             return False
         try:
-            self._obj.notify_signal.emit(notif)  # type: ignore[union-attr]
+            if self._obj is None:
+                return False
+            self._obj.notify_signal.emit(notif)
             return True
         except Exception:
             log.debug("通知信号 emit 失败", exc_info=True)
@@ -95,7 +96,6 @@ class _NotifyRelay:
 
     def _on_main_thread(self, notif: Notification) -> None:
         """主线程槽: 真正发送通知 (此时已在主线程, 安全调用 showMessage)。"""
-        global _global_notifier
         if _global_notifier is not None:
             _global_notifier._send_direct(notif)  # noqa: SLF001
 
@@ -106,6 +106,11 @@ _relay = _NotifyRelay()
 def _is_main_thread() -> bool:
     """当前是否在主线程。"""
     return threading.current_thread() is threading.main_thread()
+
+
+def _platform_name() -> str:
+    """返回平台名, 避免类型检查器折叠跨平台分支。"""
+    return sys.platform
 
 
 class Notifier:
@@ -123,11 +128,12 @@ class Notifier:
 
     def _detect_method(self) -> str:
         """检测最佳通知方式: native > tray > log。"""
+        platform = _platform_name()
         # 1. 尝试平台原生
-        if sys.platform == "win32":
+        if platform == "win32":
             # Windows 10+ toast (实际发送时优先用 QSystemTrayIcon 兜底, 更可靠)
             return "windows_toast"
-        if sys.platform == "darwin":
+        if platform == "darwin":
             return "macos_nc"
         # Linux: 检查 notify-send 是否可用
         try:

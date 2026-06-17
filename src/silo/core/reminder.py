@@ -16,6 +16,7 @@ v2 的 :class:`ReminderService`:
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import time
 from collections.abc import Callable
@@ -144,7 +145,7 @@ class ReminderService:
         """是否为紧急待办 (priority 为最高两级)。"""
         try:
             return todo.priority.value <= 2  # P1/P2 视为紧急
-        except Exception:  # noqa: BLE001
+        except Exception:
             return False
 
     def _in_quiet_hours(self) -> bool:
@@ -152,20 +153,16 @@ class ReminderService:
         spec = (self._config.quiet_hours or "").strip()
         if not spec or "-" not in spec:
             return False
-        import datetime as _dt
-
-        return self._in_range_with_time(spec, _dt.datetime.now().time())
+        return self._in_range_with_time(spec, dt.datetime.now().time())
 
     @staticmethod
-    def _in_range_with_time(spec: str, now: "object") -> bool:
+    def _in_range_with_time(spec: str, now: dt.time) -> bool:
         """纯函数: 给定时段字符串与 time 对象, 判断是否落在范围内 (便于测试)。
 
         Args:
             spec: "HH:MM-HH:MM" (可跨午夜)。
             now: datetime.time 对象。
         """
-        import datetime as _dt
-
         try:
             start_str, end_str = spec.split("-", 1)
             start_h, start_m = (int(x) for x in start_str.strip().split(":"))
@@ -173,8 +170,8 @@ class ReminderService:
         except (ValueError, AttributeError):
             log.warning("免打扰时段格式错误 (期望 HH:MM-HH:MM): %r", spec)
             return False
-        start = _dt.time(start_h, start_m)
-        end = _dt.time(end_h, end_m)
+        start = dt.time(start_h, start_m)
+        end = dt.time(end_h, end_m)
         if start == end:
             return False
         if start < end:

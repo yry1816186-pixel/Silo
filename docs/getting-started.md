@@ -8,7 +8,7 @@
 
 ## 方式一:安装版 (推荐)
 
-1. 下载最新的 `Silo-Setup-x.y.z.exe`
+1. 下载最新的 `Silo-Setup-vx.y.z.exe`
 2. 双击运行, 按向导安装
 3. 启动 Silo (桌面快捷方式或开始菜单)
 4. 首次运行会进入初始化向导
@@ -25,7 +25,7 @@
 
 ```powershell
 # 1. 克隆仓库
-git clone https://github.com/silo-assistant/silo.git
+git clone https://github.com/yry1816186-pixel/Silo.git
 cd silo
 
 # 2. 创建虚拟环境

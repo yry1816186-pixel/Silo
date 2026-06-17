@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Sequence
 from typing import Any
 
 from silo.datasources.base import ChatWindow
@@ -49,8 +50,10 @@ SYSTEM_PROMPT_ZH = """你是消息分析助手,只提取"我"(登录用户)真�
 - 新闻链接/文章分享/视频号 (信息同步, 不是待办)
 
 输出严格 JSON (不要 markdown 标记):
-{"todos": [{"title": "要做什么(15字内)", "detail": "谁说的/关键上下文", "priority": 1或2或3, "due_hint": "截止时间,没有则空"}]}
+{"todos": [{"title": "要做什么(15字内)", "detail": "谁说的/关键上下文", "priority": 1或2或3, "due_hint": "截止时间,没有则空", "confidence": 0.0到1.0, "source": 会话编号}]}
 priority: 1=高(今天必须/有明确时限) 2=中(近几天) 3=低(有空再说)
+confidence: 只有非常明确才给 0.8 以上; 存疑但仍满足三条件给 0.5-0.7。
+source: 如果输入里有"[会话N: 名称]"标记, 填该待办所属的 N (整数); 没有这个标记就省略 source 字段。
 没有待办就输出: {"todos": []}"""
 
 SYSTEM_PROMPT_EN = """You are a message analysis assistant that extracts ONLY to-dos that "I" (the logged-in user) genuinely need to act on.
@@ -78,8 +81,10 @@ SYSTEM_PROMPT_EN = """You are a message analysis assistant that extracts ONLY to
 - News links/article shares/video posts (info sync, not a to-do)
 
 Output strict JSON (no markdown fences):
-{"todos": [{"title": "what to do (within 15 chars)", "detail": "who said it / key context", "priority": 1 or 2 or 3, "due_hint": "deadline, empty if none"}]}
+{"todos": [{"title": "what to do (within 15 chars)", "detail": "who said it / key context", "priority": 1 or 2 or 3, "due_hint": "deadline, empty if none", "confidence": 0.0 to 1.0, "source": block number}]}
 priority: 1=high (must do today / has explicit deadline) 2=medium (within days) 3=low (whenever)
+confidence: use 0.8+ only for clearly directed actionable tasks; use 0.5-0.7 when slightly uncertain but all three conditions are met.
+source: if the input has "[Session N: name]" markers, fill N (integer) for the block the todo belongs to; omit source if no such markers.
 If no to-dos, output: {"todos": []}"""
 
 # 默认用中文提示词 (本项目主要面向中文用户)
@@ -89,8 +94,8 @@ SYSTEM_PROMPT = SYSTEM_PROMPT_ZH
 # 每次 prompt 修改 (正例/反例/格式要求) 都 bump 版本号,
 # 配合 ``tests/eval/`` golden set 在 CI 跑回归, 防止 prompt 漂移。
 # 版本号也写入 :class:`Todo` 的元信息便于回溯 (R3 加字段)。
-PROMPT_VERSION = "2.0.0-zh"
-PROMPT_VERSION_EN = "2.0.0-en"
+PROMPT_VERSION = "2.1.0-zh"
+PROMPT_VERSION_EN = "2.1.0-en"
 
 
 def get_system_prompt(language: str = "zh-CN") -> str:
@@ -162,6 +167,47 @@ def build_user_prompt(win: ChatWindow) -> str:
         sender = m.sender_display or "?"
         lines.append(f"[{ts}] {sender}: {text}")
     return "\n".join(lines)
+
+
+# 单个会话块在批量 prompt 里的分隔标记。LLM 输出里用 source 字段回溯。
+_BATCH_BLOCK_SEP = "\n\n==========\n\n"
+
+
+def build_batch_user_prompt(wins: Sequence[ChatWindow]) -> str:
+    """把多个会话合并成一次 LLM 调用的用户提示词 (减调用次数, 降延迟)。
+
+    每个会话包成一个带 ``[会话N: <名>]`` 标记的块, 要求 LLM 在输出的每个
+    todo 里回填 ``source`` 字段 (1-based 块编号), 便于把待办归属回原会话。
+
+    Args:
+        wins: 多个会话窗口。
+
+    Returns:
+        合并后的用户提示词。
+    """
+    header = (
+        "下面有多个会话块 (用 ===== 分隔, 每块开头标了 [会话N: 名称])。\n"
+        "请分别分析每个会话, 提取我真正需要做的待办。\n"
+        '重要: 输出的每个 todo 必须带 "source" 字段, 值为该待办所属的会话编号 (整数)。\n'
+    )
+    blocks: list[str] = []
+    for i, win in enumerate(wins, start=1):
+        chat_type = "群聊" if win.is_group else "私聊"
+        block_lines = [f"[会话{i}: {win.chat_display}] ({chat_type})"]
+        if win.messages:
+            t0 = time.strftime("%m-%d %H:%M", time.localtime(win.messages[0].timestamp))
+            t1 = time.strftime("%m-%d %H:%M", time.localtime(win.messages[-1].timestamp))
+            block_lines.append(f"时间: {t0} ~ {t1}")
+        block_lines.append("")
+        for m in win.messages:
+            text = m.text or ""
+            if len(text) > 200:
+                text = text[:200] + "…"
+            ts = time.strftime("%H:%M", time.localtime(m.timestamp))
+            sender = m.sender_display or "?"
+            block_lines.append(f"[{ts}] {sender}: {text}")
+        blocks.append("\n".join(block_lines))
+    return header + _BATCH_BLOCK_SEP.join(blocks)
 
 
 # ---------------------------------------------------------------------------
@@ -236,7 +282,7 @@ def extract_todo_candidates(
         if not isinstance(t, dict):
             continue
         title = str(t.get("title", "")).strip()
-        if not title or len(title) < min_title_length:
+        if not _is_valid_title(title, min_title_length):
             continue
         # priority 归一化到 1-3
         priority = t.get("priority", 3)
@@ -250,17 +296,45 @@ def extract_todo_candidates(
                 "detail": str(t.get("detail", "")),
                 "priority": priority,
                 "due_hint": str(t.get("due_hint", "")),
+                "confidence": _coerce_confidence(t.get("confidence")),
+                "source": t.get("source"),  # 批量模式: 会话块编号 (1-based)
             }
         )
     return out
+
+
+def _coerce_confidence(value: Any) -> float:
+    """把 LLM 输出的 confidence 归一化到 0-1, 缺失时返回 0。"""
+    try:
+        conf = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if conf > 1:
+        conf /= 100.0
+    return max(0.0, min(1.0, conf))
+
+
+def _is_valid_title(title: str, min_title_length: int) -> bool:
+    """判断标题是否足够表达一个待办。
+
+    中文短动词常只有两个字, 如"报名""缴费""签到"; 不能用英文长度阈值误删。
+    """
+    if not title:
+        return False
+    if len(title) >= min_title_length:
+        return True
+    cjk_chars = re.findall(r"[\u4e00-\u9fff]", title)
+    return len(cjk_chars) >= 2
 
 
 __all__ = [
     "SYSTEM_PROMPT",
     "SYSTEM_PROMPT_EN",
     "SYSTEM_PROMPT_ZH",
+    "build_batch_user_prompt",
     "build_user_prompt",
     "extract_todo_candidates",
+    "get_prompt_version",
     "get_system_prompt",
     "parse_llm_json",
 ]

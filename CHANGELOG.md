@@ -1,9 +1,273 @@
 # Changelog
 
-All notable changes to **思路 Silo** are documented here.
+All notable changes to **思路 Silo** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [4.0.0] — 2026-06-17
+
+### 🎨 现象级视觉重做 (Notion 温暖中性)
+
+针对"又丑又难用、做不到现象级"的核心痛点, 全量重做视觉与交互系统。
+
+- **真图标系统** (全新 `ui/widgets/icon.py` + `ui/resources/`): 内置 64 个 Lucide
+  风格 SVG 图标 + 6 张双色调空状态插图, 运行时按 palette 着色 (DPR 高清 + LRU 缓存)。
+  顶栏 `🛡🎨🔄🤖⚙️`、tab `📋📎📨`、优先级 `🔴🟡🟢`、空态 56px emoji 全部替换为
+  主题感知 SVG。**不再依赖 emoji** (跨系统渲染漂移、无法着色、观感业余)。
+- **Notion 温暖中性主题** (`LIGHT_WARM`): 暖白底 `#FBFAF7` + Notion blue `#2383E2`
+  + 墨黑 `#37352F`, 设为 LIGHT 默认 (原冷调浅色保留为 `LIGHT_COOL`)。
+- **Token v2** (`ui/themes/manager.py`): 新增 `DensityMode` (comfortable/compact,
+  间距 ×0.72 派生) · `MotionTokens` (动效时长/缓动) · 语义色 (accent_info/warning,
+  priority_high/med/low, skeleton_base/shimmer) · 统一截断 token。QSS 加骨架屏 /
+  命令面板 / 焦点环 / 错误横幅规则。
+- **配色清洗**: 消灭 `settings.py` 4 处 off-palette 硬编码 hex
+  (`#3498DB/#E67E22/#5DADE2`), 修复 `__import__("PySide6.QtCore"...)` 诅咒代码;
+  `context_viewer` 硬编码 midnight → 读配置主题。
+- **字体落地** (`ui/fonts.py`): `create_app()` 启动注册 bundled 字体 (Inter /
+  HarmonyOS Sans SC), `Tokens.font_family` 首选改为跨机器一致栈。
+- **DPI & 响应式**: 移除 `setMaximumWidth(640)` 硬上限 (4K 屏窄成竖条), 改弹性尺寸;
+  `create_app` 设 `HighDpiScaleFactorRoundingPolicy.PassThrough`; 状态栏硬编码
+  `36px` → tokenized。
+
+### ✨ 真动效 (消灭假动画)
+
+- **Skeleton shimmer** (`ui/widgets/common.py`): 原 docstring 承认无动画 (仅静态灰块),
+  现 `QGraphicsOpacityEffect` + `QPropertyAnimation` 真脉动。
+- **Toast 淡入淡出**: 删除 `_NoAnim` 占位 stub, 真 `fade-in/out` (OutCubic 缓动)。
+- **Spinner** (`ui/widgets/spinner.py`): SVG 旋转指示器, 替代 "🧠 分析中 3/12" 文本。
+
+### ⌘ 命令面板 (Linear/Notion 级)
+
+- **`Ctrl+K` 命令面板** (`ui/dialogs/command_palette.py`): 模糊搜索 (子序列 + 连续
+  匹配加权) + 分组 + 键盘优先 (↑↓/Enter/Esc)。8 条内置命令 (刷新/切主题/设置/AI/
+  导航 tab/搜索)。空查询显示全部。
+
+### 🌐 i18n 基础设施
+
+- **`tr()` 速记 + translator** (`ui/i18n.py`): 修复"有 language 设置但零 tr() 调用"
+  的空架子。zh-CN 基准源, en-US 增量翻译。`scripts/update_translations.py`
+  (pyside6-lupdate) 生成 .ts, 缺失翻译安全回退不报错。
+
+### 🔧 架构与分层修复
+
+- **领域异常体系** (`core/errors.py`): `SiloError` + Config/Repository/Datasource/
+  SourceUnavailable/Decrypt/Agent, 带 `user_message`/`retryable`/`cause`。
+- **分层泄漏修复**: `RawMessage`/`MessageType`/`ChatWindow`/`Contact` 移至
+  `core.message_types` (纯 stdlib), `datasources.base` re-export 兼容;
+  `core.config` 惰性导入 platform (import core.config 不再触发 platform 子系统);
+  `core.importance` 不再依赖 datasources。
+- **Repository mapper 提取** (`core/_mappers.py`): 7 个 row→model 转换集中,
+  schema 演进单点; 851 → ~560 行。
+- **scheduler 静默 bug 修复** (`scheduler/engine.py`): `_is_source_available` 检测
+  代码崩溃从 `log.debug` 静默吞 → `log.warning` + fail-safe 视为可用 (区分"检测
+  bug" vs "源真不在", 用户不再看到"永远没新待办"无提示)。
+
+### 🔒 并发安全
+
+- **companion 锁** (`platform/companion.py`): `_proc_cache` / `_monitor` 模块级
+  可变状态 (UI 30s 定时器 + scheduler + OfflineProbe 三线程并发写) 加
+  `threading.Lock`, 消除数据竞争。
+
+### 🧹 工程化
+
+- **版本单一来源**: `__version__` 改 `importlib.metadata.version("silo-assistant")`
+  (原 pyproject / __init__ / app.py 三处漂移, app.py 陈旧 "3.0.0")。
+- **crash reporter 测试死锁修复** (`platform/crash_reporter.py`): 无头/测试环境
+  不弹模态崩溃框 (`dlg.exec()` 永久阻塞), 检测 `PYTEST_CURRENT_TEST`/`SILO_HEADLESS`
+  退回 stderr。
+- **死代码清理**: 移除 `tomli>=2.0; python_version<'3.11'` (requires-python>=3.11,
+  tomllib 已是 stdlib)。
+- **测试**: 474 → **508** (+34), 覆盖图标/主题/动效/命令面板/i18n/异常/契约类型。
+
+### ♻️ 破坏性变更
+
+- `LIGHT` Palette 常量现指向 `LIGHT_WARM` (Notion 暖色); 原 cold-light 保留为
+  `LIGHT_COOL`。`ThemeName.LIGHT` 枚举值 `"light"` 不变 (向后兼容)。
+- `core/repository.py` 的 7 个 `_row_to_*` 模块级函数已移至 `core/_mappers.py`
+  并改名为 `row_to_*` (无下划线前缀)。
+
+## [3.0.4] — 2026-06-16
+
+### 🐛 准确性与智能修复 (AI 助手)
+
+针对"不智能 / 不准确 / 来源缺失"的核心痛点, 全部基于真机实测定位修复。
+
+- **AI 来源全部丢失** (`agent/engine.py`): `list_todos` / `search_files` 的结果
+  从不进 `all_sources`, 问"我有哪些待办"时 sources=0, UI 不显示来源卡片。
+  新增 `_normalize_source` 把所有工具结果统一归一化。实测 0 → 13 条。
+- **来源卡片永远渲染不出待办来源** (`ui/dialogs/ai_assistant.py`): 来源标签
+  只取 `s["chat"]`, 而 `list_todos` 用的是 `source_chat`。改为按 `kind`
+  (todo/file/message) 选最有信息量的标签。
+- **多轮对话越聊越乱** (`ui/dialogs/ai_assistant.py`): `_on_agent_done` 把
+  **AI 的回答**以 `role: user` 存进 history, 下一轮把上轮答案当"用户说的话"
+  喂回 LLM。改为正确存 user 问题 + assistant 回答两条。
+
+### ⚡ 性能与流畅性优化
+
+- **启动卡顿消除** (`app.py` `_needs_wechat_init`): 每次启动同步验证所有微信
+  db 密钥, 主线程卡 4.5s。改为配置齐全 + 目录存在 → 直接信任。
+  实测 **4.50s → 0.00s**。
+- **LiteLLM 远程 cost map 卡顿** (`llm/provider.py`): 每次首次调用从 GitHub
+  拉取 model cost map, 国内 SSL 握手超时卡 10-30s + 刷 WARNING。禁用远程
+  拉取 + 模块级静音, 网络卡顿消除, WARNING 不再出现。
+- **刷新全量重复分析** (`llm/analyzer.py`): `messages_seen` 表与
+  `filter_unseen` / `mark_seen` 早已存在, 但 analyzer **从未使用**, 导致每次
+  全量回看都重复 LLM 分析同一批消息。接入后: 重复全量从 **110s → 2.1s**
+  (0 次 LLM 调用)。
+- **分析器串行调用** (`llm/analyzer.py` + `prompts.py`): 每会话串行调 LLM,
+  一轮刷新 166s。改为批量合并会话 (大群单独 / 小会话打包), 实测
+  **166s → ~110s**, 调用次数 ~15 → 9。
+- **提取温度过高** (`llm/analyzer.py`): 提取任务用 config 默认 temperature=0.3,
+  导致同输入两次提取结果差异巨大。提取改用 `EXTRACT_TEMPERATURE=0.1`,
+  核心待办两遍运行高度一致。
+
+### 🎨 体验改进 (实时反馈)
+
+- **AI 对话框思考中无反馈** (`agent/engine.py` + `ai_assistant.py`):
+  agent.run 新增 `progress` 回调, 思考中气泡实时显示"第 N/5 轮思考 /
+  正在查询待办 / 正在搜索消息", 不再干等。
+- **主窗口刷新无进度** (`main_window.py` + `core/events.py` + `scheduler`):
+  新增 `LLM_ANALYSIS_PROGRESS` 事件, 调度器透传分析进度, 主窗口倒计时标签
+  实时显示"🧠 分析中 3/9"。
+- **来源卡片重复刷屏** (`agent/engine.py`): 消息类来源去重粒度太细, 同群
+  多条消息全进 sources。改为按会话聚合, 11 来源 / 11 会话无重复。
+
+### 📝 说明 (非 bug, 设计权衡)
+
+- `should_analyze_chat` 的会话级过滤对未训练数据基本不生效 (默认权重群 20 /
+  私聊 60, 均高于阈值 10)。这是有意设计: 消息级 importance 过滤已能很好
+  过滤噪声 (3409 条 → 48 条), 会话级阈值调高有误杀重要群的风险。配合本轮
+  的 messages_seen 去重, 重复成本已消除, 维持现状不引入漏判。
+
+## [3.0.3] — 2026-06-16
+
+### 🖱️ 零命令行体验: 双击即用
+
+"王牌现象级桌面应用"的核心体验: 用户**双击桌面图标就完成所有工作**,
+无需任何命令行操作。
+
+### ✨ 新功能
+
+- **双击首启自动初始化** (`app.py` `_ensure_initialized`):
+  - 检测到未配置微信数据源 (首次运行 / key 失效) → 自动跑 `auto_setup_wechat`
+  - 自动: 发现微信目录 → 拉起微信 → wx_key.dll Hook 提取密钥 → 写 config
+    → 检测 Ollama → 首次解密
+  - 已有有效 key → 跳过初始化, 直接启动
+  - 失败不阻断: 主窗口正常显示, 用户可后续手动 setup
+  - 初始化在 `assemble_components` 前同步执行, 成功后天然用新 config 装配
+
+- **退出 silo 同时关闭微信** (`companion.py` `close_wechat`):
+  - `app.aboutToQuit` 信号钩子, 退出时自动关闭微信
+  - 优雅退出优先: `taskkill` (WM_CLOSE, 等微信保存数据)
+  - 5 秒超时后强制兜底: `taskkill /F /T` (树形终止含子进程)
+  - 实现"启动 silo 带起微信, 退出 silo 关闭微信"的完整联动
+
+### 🔧 技术细节
+
+- `_needs_wechat_init`: 智能判断是否需要初始化 (无数据源 / 无 key /
+  key 失效 HMAC 验证 → True; 有效 key → False 跳过)
+- 微信 4.x master key 重新登录不变, 已有 key 长期有效 → 复用避免重复提取
+- `close_wechat` 用 `contextlib.suppress` 容错, 关闭失败不影响 silo 退出
+
+### 🧪 测试
+
+- 新增 `test_companion.py` (6 测试): close_wechat 优雅/强制/未运行路径
+- 新增 `test_app_first_run.py` (7 测试): _needs_wechat_init 全分支
+- 总计 **450 passed, 5 skipped**
+
+## [3.0.2] — 2026-06-15
+
+### 🚀 端到端打通: wx_key.dll 集成 + 一键可用
+
+v3.0.1 修好了解密算法, 但密钥提取仍依赖 wechat-dump-rs (暴力内存扫描,
+已被 DMCA + 在微信 4.x 上易假阳性)。v3.0.2 改用 [ycccccccy/wx_key]
+(https://github.com/ycccccccy/wx_key) 的 **DLL 注入 Hook** 方案——
+微信自己调用 `setCipherKey` 时拦截 32 字节 master key, 毫秒级、100% 准确。
+
+**真机验证**: 21/21 db 通过 HMAC 校验, 解密出 10726 行联系人 +
+390 个消息表, 端到端链路完全打通。
+
+### ✨ 新功能
+
+- **wx_key.dll 集成** (`wxkey_backend.py`, 新增):
+  - `extract_key_with_wxkey`: ctypes 调用 DLL 的 C API
+    (`InitializeHook` → `PollKeyData` → `CleanupHook`), finally 必清理
+  - `download_wxkey`: 首次 `silo setup` 自动从 GitHub release 下载
+    (含阿里云/USTC 镜像), 解压到 `%APPDATA%/silo/backends/`
+  - `find_wxkey` / `is_wxkey_available`: 多路径查找 (backends / Downloads /
+    PATH / `WXKEY_PATH` 环境变量)
+  - 作为 key 提取优先级 1 (wx_key.dll → wechat-dump-rs → 纯 Python 扫描)
+- **`silo setup` 一键体验升级**:
+  - 自动下载 wx_key.dll (首次运行)
+  - **自动检测本地 Ollama**, 若可用且 LLM 未配置则自动设为 provider
+    (隐私优先: 只在 provider=none 时介入, 不覆盖用户云端配置)
+  - **setup 完成后自动触发首次解密**, 用户 `silo` 启动时直接看到数据
+    (不再出现"登录微信后仍空界面"的问题)
+
+### 🔬 技术对比: 为什么换掉 wechat-dump-rs
+
+| | wechat-dump-rs (旧) | wx_key.dll (新) |
+|---|---|---|
+| 方法 | 暴力内存扫描 + yara 特征 | DLL 注入 Hook `setCipherKey` |
+| 定位 key | 猜测式: 扫几 GB 内存试每个 32 字节块 | 拦截式: 微信自己传入 key |
+| 速度 | 分钟~小时级 (纯 Python 更不可能) | 毫秒级 (微信读 db 即触发) |
+| 可靠性 | 易假阳性 (实测提取出垃圾数据) | 100% 准确 (21/21 db 通过) |
+| 可用性 | 被 DMCA (GitHub 451) | MIT 开源, release 可下载 |
+
+### 🧪 测试
+
+- 新增 11 个 `test_wxkey_backend.py` (mock ctypes, 覆盖调用链/失败路径/
+  finally 必清理/非 Windows 跳过)
+- 总计 **432 passed, 4 skipped**
+
+### 📄 法律策略
+
+wx_key.dll 是外部二进制, 本项目不分发它。首次 `silo setup` 时从官方
+release 自动下载 (降低法律风险)。本项目只做 ctypes 桥接。
+
+## [3.0.1] — 2026-06-15
+
+### 🐛 头号阻断修复: 微信 4.x 解密链路打通
+
+v3.0.0 解密兜底 (`db_decryptor.py`) 的 SQLCipher 4 页面组装算法有误,
+导致**即使密钥正确, 解密产物也打不开** (sqlite3 报 "file is not a
+database")。这是整个产品价值链的源头断裂 —— 数据解不出来, 后续 LLM
+分析、待办提取全部空转。
+
+- **解密算法重写** (逐字对齐权威参考实现
+  [wechat-dump-rs](https://github.com/0xlane/wechat-dump-rs) 的
+  `decrypt_db_file_v4`): 每页输出保留尾部 80 字节 reserve 区
+  (`SQLite header + 明文 usable 区 + 原始 IV+HMAC`), 不再清零覆盖。
+  旧实现把 reserve 区填 0, 破坏了 SQLite 页结构对齐
+- **密钥校验判据修正**: 以 page1 HMAC-SHA512 作为"密钥是否正确"的唯一
+  判据 (HMAC 通过 = 密钥正确), `integrity_check` 降级为诊断信号而非
+  阻断条件, 避免对"加密前已有结构问题"的 db 误判
+- **`backend.py` health_check 三重 bug 修复**:
+  - `glob` → `rglob` (微信 4.x db 在 `contact/` `message/` 子目录)
+  - `collect_db_salts` 误传 list (期望单个 db_dir)
+  - `verify_passphrase_against_dbs` 第二参数误传 salts (期望 db_dir, 且返回 tuple)
+- **新增 9 个解密器单元测试** (`test_db_decryptor.py`): 用解密器的精确
+  逆运算构造加密 db, 验证 usable 区 round-trip 逐字节相等 + 错误密钥
+  HMAC 失败 + 批量解密保持目录结构。不依赖运行中的微信, 客观证明算法正确性
+
+### 🐛 顺手修复的其他真 bug
+
+- **`ui/dialogs/settings.py` NameError**: `QHBoxLayout` / `QPushButton` /
+  `QListWidgetItem` 未导入就使用, 打开设置对话框对应页会崩溃
+- **`companion.py` 可变默认值陷阱**: `_MonitorState.stop_event` 用
+  `threading.Event()` 作 dataclass 默认值 (类级共享), 改为
+  `field(default_factory=threading.Event)`
+- **`notifications.py` 冗余 global**: `_on_main_thread` 声明
+  `global _global_notifier` 但只读不写, 移除
+
+### 🧹 代码质量
+
+- **ruff 全绿** (src + tests, 零错误): 清理 94 个历史 lint 问题
+  (S110/SIM105/RUF100/F401/UP037 等), 合理豁免平台层的 try-except-pass
+- mypy: 核心改动文件 (db_decryptor / backend / wdr_backend) 零错误
+- 清理根目录调试残留 (`_dec.txt` / `_scan_analysis.py` /
+  `_test_decrypted.db` 等)
 
 ## [3.0.0] — 2026-06-15
 
@@ -61,7 +325,7 @@ v2.0.0 名义上"完成",但核心用户链路多处断裂 (一键配置命令�
 ### 🔧 重构
 
 - 仓库 URL 全项目统一为 `yry1816186-pixel/Silo` (原 README/pyproject/updater
-  用 `silo-assistant/silo`, installer 用 `yry1816186-pixel/Silo`, 不一致)
+  旧文档与 installer 使用的 GitHub 仓库坐标不一致)
 - `single_instance.py` docstring 修正: pickle → JSON (与 R0 安全修复对齐)
 - 向导 "稍后配置" 选项正确落盘 (原代码会清空已有数据源)
 - `closeEvent` 最小化到托盘从配置读 (不再依赖外部 monkey-patch)

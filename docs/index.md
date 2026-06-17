@@ -39,9 +39,9 @@
 
 ### 方式一:下载安装包
 
-前往 [Releases](https://github.com/silo-assistant/silo/releases) 下载:
+前往 [Releases](https://github.com/yry1816186-pixel/Silo/releases) 下载:
 
-- **`Silo-Setup-x.y.z.exe`** — 安装版(带自动更新)
+- **`Silo-Setup-vx.y.z.exe`** — 安装版(带自动更新)
 - **`Silo-Portable-x.y.z.zip`** — 便携版(解压即用)
 
 > 🇨🇳 国内下载慢?Releases 页面提供阿里云/USTC 镜像链接。
@@ -49,7 +49,7 @@
 ### 方式二:从源码
 
 ```powershell
-git clone https://github.com/silo-assistant/silo.git
+git clone https://github.com/yry1816186-pixel/Silo.git
 cd silo
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1

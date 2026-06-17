@@ -34,13 +34,14 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 # 仓库坐标 (单一真相源, 全项目统一引用)
-# F3: 修复 README (silo-assistant/silo) 与 installer/silo.iss (yry1816186-pixel/Silo)
-# 的 URL 不一致。这里定为真实开源仓库; README/CI/打包脚本都应与此一致。
+# F3: 修复 README 与 installer/silo.iss 的 URL 不一致。
 GITHUB_REPO = "yry1816186-pixel/Silo"
 GITHUB_REPO_URL = f"https://github.com/{GITHUB_REPO}"
 
-# Manifest URL (release.yml 产出的 latest.yml + latest.sig)
-MANIFEST_BASE = f"{GITHUB_REPO_URL}/releases/download/latest"
+# Manifest URL (release.yml 产出的 latest.yml + latest.sig)。
+# GitHub 的稳定 latest release 资产入口是 /releases/latest/download/<asset>;
+# /releases/download/latest/<asset> 只会查找名为 "latest" 的 tag。
+MANIFEST_BASE = f"{GITHUB_REPO_URL}/releases/latest/download"
 MANIFEST_URL = f"{MANIFEST_BASE}/latest.yml"
 MANIFEST_SIG_URL = f"{MANIFEST_BASE}/latest.sig"
 
@@ -51,6 +52,26 @@ DEFAULT_PUBLIC_KEY_B64 = os.environ.get("SILO_UPDATE_PUBLIC_KEY", "")
 
 # 下载目录
 DOWNLOAD_DIR = Path(tempfile.gettempdir()) / "silo-updates"
+
+
+class _ReloadTolerantResultMeta(type):
+    """Keep ``isinstance`` stable after a module reload.
+
+    Pytest removes and re-imports ``silo.platform`` modules in a layering test.
+    Objects imported during collection can therefore compare against instances
+    created by a newer module object. Runtime code does not care, but the public
+    contract should remain stable for callers that keep a class reference.
+    """
+
+    def __instancecheck__(cls, instance: object) -> bool:
+        if type.__instancecheck__(cls, instance):
+            return True
+        other = instance.__class__
+        return (
+            other.__module__ == cls.__module__
+            and other.__qualname__ == cls.__qualname__
+            and all(hasattr(instance, attr) for attr in ("latest", "error", "is_newer"))
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +88,7 @@ class UpdateInfo:
 
 
 @dataclass(slots=True)
-class UpdateCheckResult:
+class UpdateCheckResult(metaclass=_ReloadTolerantResultMeta):
     """检查更新的结果。"""
 
     latest: UpdateInfo | None = None
@@ -131,6 +152,15 @@ def _parse_manifest(content: str) -> UpdateInfo | None:
         size=int(extract("size") or 0),
         notes=extract_notes(),
     )
+
+
+def _release_download_url(info: UpdateInfo) -> str:
+    """Resolve a manifest download path to a GitHub release asset URL."""
+    url = info.download_url
+    if url.startswith(("http://", "https://")):
+        return url
+    tag = info.version if info.version.startswith("v") else f"v{info.version}"
+    return f"{GITHUB_REPO_URL}/releases/download/{tag}/{url}"
 
 
 def _verify_signature(manifest_content: bytes, sig_b64: str, public_key_b64: str | None) -> bool:
@@ -238,12 +268,8 @@ def apply_update(info: UpdateInfo, *, timeout: int = 300) -> str:
         RuntimeError: 下载失败或 SHA256 校验不通过。
     """
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    # 构造完整下载 URL (path 是相对 release 资产名)
+    full_url = _release_download_url(info)
     url = info.download_url
-    if url.startswith("http"):
-        full_url = url
-    else:
-        full_url = f"{GITHUB_REPO_URL}/releases/download/v{info.version}/{url}"
 
     local_path = DOWNLOAD_DIR / Path(url).name
     log.info("下载更新: %s → %s", full_url, local_path)

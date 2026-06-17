@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
@@ -23,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from silo.core.config import SiloSettings
-from silo.core.events import EventType, get_event_bus
+from silo.core.events import EventBus, EventType, get_event_bus
 from silo.core.models import RunRecord, RunStatus
 from silo.core.repository import Repository
 from silo.datasources.base import AbstractDataSource, ChatWindow
@@ -35,6 +36,7 @@ log = logging.getLogger(__name__)
 STATE_LAST_REFRESH = "last_refresh_ts"
 STATE_LAST_SUCCESS = "last_success_ts"
 STATE_LAST_ERROR = "last_error"
+STATE_LAST_WARNING = "last_warning"
 STATE_REFRESH_COUNT = "refresh_count"
 
 
@@ -55,7 +57,9 @@ class RefreshResult:
     chats: int = 0
     todos_added: int = 0
     files_added: int = 0
+    sessions_added: int = 0
     error: str = ""
+    warning: str = ""
     skipped: bool = False
     window_start: int = 0
     window_end: int = 0
@@ -145,7 +149,9 @@ class Scheduler:
             log.info("上一次刷新仍在进行, 跳过本轮 (重叠保护)")
             result.ok = True
             result.status = RunStatus.SKIPPED
+            result.skipped = True
             result.error = "skipped: refresh already in progress"
+            self._finalize_result(result, bus)
             return result
 
         try:
@@ -178,10 +184,25 @@ class Scheduler:
             # 增量抓取所有数据源
             all_windows: list[ChatWindow] = []
             for ds in self.data_sources:
+                # Bug 修复 (核心): 对 requires_target_running 的数据源 (如微信),
+                # 微信没跑时严禁抓取 —— 否则只会读硬盘上的历史 db 快照, 把旧消息
+                # 当新消息灌进 analyzer, 生成毫无意义的待办。这里在 scheduler 层
+                # 做第二道守门 (数据源内部已自检, 此处兜底防止子类漏写)。
+                if not self._is_source_available(ds):
+                    log.info(
+                        "数据源 %s 目标进程未运行, 跳过本轮抓取",
+                        ds.__class__.__name__,
+                    )
+                    # 数据源临时不可用不是故障: 保留游标, 但不写 last_error。
+                    result.skipped = True
+                    result.warning += f"{ds.__class__.__name__}: 目标进程未运行, 跳过; "
+                    continue
                 try:
                     windows, _cursor = ds.fetch_incremental(
                         cursor=last if not force else None,
-                        lookback_seconds=(now - start_ts) if not (initial or force or not last) else lookback,
+                        lookback_seconds=(now - start_ts)
+                        if not (initial or force or not last)
+                        else lookback,
                     )
                     all_windows.extend(windows)
                     result.msgs += sum(w.msg_count for w in windows)
@@ -193,13 +214,27 @@ class Scheduler:
             if not all_windows:
                 log.info("本轮无新消息")
                 result.ok = True
-                result.status = RunStatus.OK
+                result.status = RunStatus.SKIPPED if result.skipped else RunStatus.OK
             else:
+                result.sessions_added = self._persist_sessions(all_windows, start_ts, end_ts)
+
                 # 分析
+                def _on_progress(done: int, total: int) -> None:
+                    """分析进度 -> 事件总线 (UI 可显示 "分析中 done/total")。"""
+                    try:
+                        bus.publish(
+                            EventType.LLM_ANALYSIS_PROGRESS,
+                            done=done,
+                            total=total,
+                        )
+                    except Exception:
+                        log.debug("发布分析进度事件失败", exc_info=True)
+
                 analysis = self.analyzer.analyze(
                     windows=all_windows,
                     repo=self.repo,
                     self_username="",  # 由数据源侧推导, 传空让 importance 用默认
+                    progress=_on_progress,
                 )
 
                 # 持久化
@@ -215,16 +250,27 @@ class Scheduler:
                 result.ok = True
                 result.status = RunStatus.OK
 
-            # 更新游标
-            self.repo.set_state(STATE_LAST_SUCCESS, end_ts)
+            # 更新游标: 只有完整成功才推进 last_success。
+            # 如果数据源不可用/抓取异常仍推进, 下一轮会从 now 开始, 直接漏掉失败期间的消息。
+            if result.error:
+                log.warning("本轮存在数据源错误, 保留上次成功游标以便下轮补漏: %s", result.error)
+            elif result.skipped:
+                log.info("本轮刷新被跳过, 保留上次成功游标以便下轮补漏: %s", result.warning)
+            else:
+                self.repo.set_state(STATE_LAST_SUCCESS, end_ts)
             self.repo.set_state(STATE_LAST_REFRESH, now)
             cnt = self.repo.get_state(STATE_REFRESH_COUNT, 0) + 1
             self.repo.set_state(STATE_REFRESH_COUNT, cnt)
-            self.repo.set_state(STATE_LAST_ERROR, "")
-            self._last_error = ""
+            if result.error:
+                self.repo.set_state(STATE_LAST_ERROR, result.error[:2000])
+                self._last_error = result.error
+            else:
+                self.repo.set_state(STATE_LAST_ERROR, "")
+                self._last_error = ""
+            self.repo.set_state(STATE_LAST_WARNING, result.warning[:2000] if result.warning else "")
 
             log.info(
-                "刷新 #%d 成功: %d会话 %d消息 +%d待办 +%d文件",
+                "刷新 #%d 完成: %d会话 %d消息 +%d待办 +%d文件",
                 cnt,
                 result.chats,
                 result.msgs,
@@ -237,6 +283,8 @@ class Scheduler:
                 bus.publish(EventType.TODOS_ADDED, count=result.todos_added)
             if result.files_added:
                 bus.publish(EventType.FILES_ADDED, count=result.files_added)
+            if result.sessions_added:
+                bus.publish(EventType.SESSIONS_ADDED, count=result.sessions_added)
 
         except Exception as e:
             self._last_error = str(e)
@@ -247,15 +295,19 @@ class Scheduler:
             self.repo.set_state(STATE_LAST_ERROR, result.error)
             bus.publish(EventType.SCHEDULER_REFRESH_FAILED, error=result.error)
         finally:
-            # G1: 释放重叠保护锁 (无论成功失败)
-            try:
+            # G1: 释放重叠保护锁 (无论成功失败); 未持有则忽略 (SKIPPED 路径)
+            with contextlib.suppress(RuntimeError):
                 self._refresh_lock.release()
-            except RuntimeError:
-                pass  # 未持有 (SKIPPED 路径提前返回)
-            result.finished_at = time.time()
-            self._last_result = result
+            self._finalize_result(result, bus)
 
-            # 记录运行日志
+        return result
+
+    def _finalize_result(self, result: RefreshResult, bus: EventBus) -> None:
+        """统一收尾: 记录日志、回调 UI、发布完成事件。"""
+        result.finished_at = result.finished_at or time.time()
+        self._last_result = result
+
+        try:
             self.repo.log_run(
                 RunRecord(
                     started_at=result.started_at,
@@ -270,22 +322,92 @@ class Scheduler:
                     errors=result.error[:2000],
                 )
             )
+        except Exception:
+            log.debug("记录运行日志失败 (非致命)", exc_info=True)
 
-            # 回调 + 事件
-            if self.on_refreshed:
-                try:
-                    self.on_refreshed(result)
-                except Exception:
-                    log.exception("on_refreshed 回调异常")
+        if self.on_refreshed:
+            try:
+                self.on_refreshed(result)
+            except Exception:
+                log.exception("on_refreshed 回调异常")
+
+        try:
             bus.publish(
                 EventType.SCHEDULER_REFRESH_FINISHED,
                 ok=result.ok,
                 todos_added=result.todos_added,
                 files_added=result.files_added,
                 msgs=result.msgs,
+                sessions_added=result.sessions_added,
             )
+        except Exception:
+            log.debug("发布 SCHEDULER_REFRESH_FINISHED 失败", exc_info=True)
 
-        return result
+    def _persist_sessions(
+        self,
+        windows: list[ChatWindow],
+        window_start: int,
+        window_end: int,
+    ) -> int:
+        """持久化本轮会话摘要, 供主窗口"会话"页和 AI 检索使用。"""
+        added = 0
+        for win in windows:
+            if not win.messages:
+                continue
+            try:
+                if self.repo.add_session(
+                    window_start=window_start,
+                    window_end=window_end,
+                    source_wxid=win.chat_id,
+                    source_chat=win.chat_display,
+                    is_group=win.is_group,
+                    msg_count=win.msg_count,
+                    sender_count=win.sender_count,
+                    snippet=win.snippet,
+                ):
+                    added += 1
+            except Exception:
+                log.debug("会话摘要写入失败: %s", win.chat_display, exc_info=True)
+        if added:
+            log.info("已写入 %d 条会话摘要", added)
+        return added
+
+    # ---- 数据源可用性守门 (Bug 修复) ----
+
+    @staticmethod
+    def _is_source_available(ds: AbstractDataSource) -> bool:
+        """判断数据源本轮是否可抓取。
+
+        对声明 ``requires_target_running=True`` 的数据源 (微信等), 额外校验
+        其目标进程是否在运行。这是防止"微信没启动却用历史快照装作在工作"
+        的第二道防线 (数据源内部已自检, scheduler 这里兜底)。
+
+        不依赖目标进程的数据源 (manual 等) 永远返回 True。
+        """
+        try:
+            meta = ds.meta()
+        except Exception:
+            return True  # 拿不到 meta 不阻断 (让 fetch_incremental 自己出错)
+        if not meta.requires_target_running:
+            return True
+        proc = (meta.target_process_name or "").strip()
+        if not proc:
+            return True
+        # Windows 进程检测; 非目标平台视为未运行 (fail-safe)
+        try:
+            # 用 fast 版本 (psutil + 缓存, <1ms), 避免 tasklist 子进程开销
+            from silo.platform.companion import is_wechat_running_fast
+
+            return is_wechat_running_fast()
+        except Exception:
+            # v4: 之前 log.debug 静默吞掉 → 用户看到"永远没新待办"无任何提示。
+            # 现提升到 WARNING, 并 fail-safe 视为可用 (让 fetch_incremental 出更具体错)。
+            # 区分: 检测代码崩 (这里) vs 源真不在 (上面正常返回 False)。
+            log.warning(
+                "目标进程检测代码异常 (非源不可用), 视为可用继续; 原始异常见 debug",
+                exc_info=True,
+            )
+            return True
 
     # ---- 状态查询 (UI 用) ----
 
@@ -384,7 +506,10 @@ __all__ = [
     "STATE_LAST_ERROR",
     "STATE_LAST_REFRESH",
     "STATE_LAST_SUCCESS",
+    "STATE_LAST_WARNING",
     "STATE_REFRESH_COUNT",
     "RefreshResult",
     "Scheduler",
 ]
+
+# <<PATCH-SCHED-FAST-MARKER>>

@@ -40,4 +40,4 @@ from silo.datasources.registry import registry
 registry.register("my_source", MyDataSource)
 ```
 
-详见 [架构设计](../architecture.md#2-可插拔数据源)。
+详见 [架构设计](../architecture.md#pluggable-datasources)。

@@ -23,9 +23,9 @@ import re
 import unicodedata
 from collections.abc import Sequence
 
+from silo.core.message_types import RawMessage  # v4: 解 core→datasources 分层泄漏
 from silo.core.repository import Repository
 from silo.core.scoring_config import ScoringConfig
-from silo.datasources.base import RawMessage
 
 # ---------------------------------------------------------------------------
 # 向后兼容: 保留模块级阈值常量 (老代码可能 import)

@@ -101,9 +101,7 @@ class DBSaltInfo:
     page1: bytes  # 第一页原始字节 (4096)
 
 
-def collect_db_salts(
-    db_dir: str | Path, *, filter_name: str | None = None
-) -> list[DBSaltInfo]:
+def collect_db_salts(db_dir: str | Path, *, filter_name: str | None = None) -> list[DBSaltInfo]:
     """遍历 db_dir 收集所有 .db 文件的 salt。
 
     跳过 -wal/-shm/-journal 副本和小于一页的文件。

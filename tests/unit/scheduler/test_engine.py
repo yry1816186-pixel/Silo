@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from silo.core.config import LLMConfig, LLMProvider, SiloSettings
+from silo.core.events import EventType, reset_event_bus
 from silo.core.repository import Repository
 from silo.datasources.base import (
     AbstractDataSource,
@@ -21,7 +22,9 @@ from silo.datasources.base import (
 from silo.llm.analyzer import Analyzer
 from silo.llm.provider import ChatResponse, LLMProviderBase
 from silo.scheduler.engine import (
+    STATE_LAST_ERROR,
     STATE_LAST_SUCCESS,
+    STATE_LAST_WARNING,
     STATE_REFRESH_COUNT,
     Scheduler,
 )
@@ -121,6 +124,76 @@ def test_refresh_with_messages(repo: Repository) -> None:
 
 
 @pytest.mark.unit
+def test_refresh_persists_session_summary(repo: Repository) -> None:
+    """刷新有消息时写入会话摘要, 供主窗口会话页使用。"""
+    now = int(time.time())
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="f1",
+            timestamp=now - 20,
+            chat_id="c1",
+            chat_display="项目群",
+            sender_id="u1",
+            sender_display="李四",
+            msg_type=MessageType.TEXT,
+            text="明天10点前把报告发我",
+        ),
+        RawMessage(
+            source_id="2",
+            fingerprint="f2",
+            timestamp=now - 10,
+            chat_id="c1",
+            chat_display="项目群",
+            sender_id="u2",
+            sender_display="王五",
+            msg_type=MessageType.TEXT,
+            text="收到",
+        ),
+    ]
+    windows = [ChatWindow(chat_id="c1", chat_display="项目群", is_group=True, messages=msgs)]
+    sched = _make_scheduler(repo, windows=windows)
+    result = sched.refresh(initial=True)
+
+    assert result.sessions_added == 1
+    sessions = repo.sessions_since(result.window_start)
+    assert len(sessions) == 1
+    assert sessions[0].source_chat == "项目群"
+    assert sessions[0].msg_count == 2
+    assert sessions[0].sender_count == 2
+    assert "王五" in sessions[0].snippet
+
+
+@pytest.mark.unit
+def test_refresh_publishes_sessions_added(repo: Repository) -> None:
+    """写入会话摘要后发布 sessions.added 事件, 便于 UI/Agent 增量响应。"""
+    bus = reset_event_bus()
+    seen: list[int] = []
+    bus.subscribe(EventType.SESSIONS_ADDED, lambda count, **kw: seen.append(count))
+    now = int(time.time())
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="f1",
+            timestamp=now - 10,
+            chat_id="c1",
+            chat_display="项目群",
+            sender_id="u1",
+            sender_display="李四",
+            msg_type=MessageType.TEXT,
+            text="明天10点前把报告发我",
+        ),
+    ]
+    windows = [ChatWindow(chat_id="c1", chat_display="项目群", is_group=True, messages=msgs)]
+    sched = _make_scheduler(repo, windows=windows)
+
+    result = sched.refresh(initial=True)
+
+    assert result.sessions_added == 1
+    assert seen == [1]
+
+
+@pytest.mark.unit
 def test_refresh_llm_extracts_todo(repo: Repository) -> None:
     """LLM 提取的待办被持久化。"""
     msgs = [
@@ -186,12 +259,63 @@ def test_refresh_datasource_failure(repo: Repository) -> None:
     settings = SiloSettings()
     bad_ds = MagicMock(spec=AbstractDataSource)
     bad_ds.fetch_incremental.side_effect = RuntimeError("db locked")
+    # 配置 meta() 返回一个不需要目标进程的元信息,
+    # 否则 _is_source_available 会因 mock 的 truthy requires_target_running
+    # 而走 "目标进程未运行" 分支, 跳过 fetch_incremental。
+    from silo.datasources.base import DataSourceMeta
+
+    bad_ds.meta.return_value = DataSourceMeta(
+        id="bad",
+        name="bad",
+        description="bad",
+        requires_target_running=False,
+        target_process_name="",
+    )
     analyzer = Analyzer(LLMConfig(provider=LLMProvider.NONE))
     sched = Scheduler(settings, repo, [bad_ds], analyzer)
     result = sched.refresh(initial=True)
     # 数据源失败被记录, 但 refresh 仍标记 ok (空结果)
     assert result.ok is True
     assert "db locked" in result.error
+    assert repo.get_state(STATE_LAST_SUCCESS, 0) == 0
+
+
+@pytest.mark.unit
+def test_refresh_skipped_when_source_unavailable(
+    repo: Repository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """数据源不可用且无消息时, 运行状态应是 SKIPPED 而不是 OK。"""
+    sched = _make_scheduler(repo, windows=[])
+    monkeypatch.setattr(Scheduler, "_is_source_available", staticmethod(lambda ds: False))
+
+    result = sched.refresh(initial=True)
+
+    assert result.ok is True
+    assert result.skipped is True
+    assert "目标进程未运行" in result.warning
+    assert result.error == ""
+    assert result.status.value == "skipped"
+    assert repo.get_state(STATE_LAST_SUCCESS, 0) == 0
+    assert repo.get_state(STATE_LAST_ERROR, "") == ""
+    assert "目标进程未运行" in repo.get_state(STATE_LAST_WARNING, "")
+
+
+@pytest.mark.unit
+def test_refresh_overlap_still_calls_callback(repo: Repository) -> None:
+    """重叠刷新被跳过时也必须回调 UI, 避免刷新按钮永久禁用。"""
+    seen: list = []
+    sched = _make_scheduler(repo, windows=[], on_refreshed=seen.append)
+    sched._refresh_lock.acquire()
+    try:
+        result = sched.refresh()
+    finally:
+        sched._refresh_lock.release()
+
+    assert result.status.value == "skipped"
+    assert result.skipped is True
+    assert len(seen) == 1
+    assert seen[0] is result
 
 
 @pytest.mark.unit

@@ -5,10 +5,13 @@ from __future__ import annotations
 import pytest
 
 from silo.platform.updater import (
+    MANIFEST_SIG_URL,
+    MANIFEST_URL,
     UpdateCheckResult,
     UpdateInfo,
     _compare_versions,
     _parse_manifest,
+    _release_download_url,
 )
 
 
@@ -53,6 +56,44 @@ def test_parse_manifest_empty() -> None:
 
 
 @pytest.mark.unit
+def test_manifest_urls_use_github_latest_release_redirect() -> None:
+    """Updater must consume assets from the latest release, not a fake latest tag."""
+    assert "/releases/latest/download/latest.yml" in MANIFEST_URL
+    assert "/releases/latest/download/latest.sig" in MANIFEST_SIG_URL
+    assert "/releases/download/latest/" not in MANIFEST_URL
+
+
+@pytest.mark.unit
+def test_release_download_url_uses_version_tag() -> None:
+    """Manifest paths resolve to the real version tag asset URL."""
+    info = UpdateInfo(
+        version="4.0.0",
+        released_at="",
+        download_url="Silo-Setup-v4.0.0.exe",
+        sha256="",
+        size=0,
+    )
+    assert _release_download_url(info).endswith("/releases/download/v4.0.0/Silo-Setup-v4.0.0.exe")
+
+    already_tagged = UpdateInfo(
+        version="v4.0.0",
+        released_at="",
+        download_url="Silo-Setup-v4.0.0.exe",
+        sha256="",
+        size=0,
+    )
+    assert "/releases/download/v4.0.0/" in _release_download_url(already_tagged)
+
+
+@pytest.mark.unit
+def test_release_download_url_preserves_absolute_url() -> None:
+    """Mirror or CDN URLs from the manifest are used unchanged."""
+    url = "https://cdn.example.invalid/Silo-Setup-v4.0.0.exe"
+    info = UpdateInfo(version="4.0.0", released_at="", download_url=url, sha256="", size=0)
+    assert _release_download_url(info) == url
+
+
+@pytest.mark.unit
 def test_update_check_result_properties() -> None:
     """UpdateCheckResult.available 判断。"""
     # 无 latest
@@ -75,11 +116,16 @@ def test_update_check_result_properties() -> None:
 
 
 @pytest.mark.unit
-def test_check_for_updates_network_error() -> None:
+def test_check_for_updates_network_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """网络不通时不抛, 返回带 error 的结果。"""
-    from silo.platform.updater import check_for_updates
+    from silo.platform import updater
 
-    result = check_for_updates(current_version="99.99.99", timeout=1)
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise OSError("network down")
+
+    monkeypatch.setattr(updater.urllib.request, "urlopen", _boom)
+
+    result = updater.check_for_updates(current_version="99.99.99", timeout=1)
     # 应该返回 UpdateCheckResult (不抛), latest 为 None
     assert isinstance(result, UpdateCheckResult)
     assert result.latest is None

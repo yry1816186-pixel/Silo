@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from silo.core.events import EventType, reset_event_bus
 from silo.core.models import (
     ChatWeight,
     FileStatus,
@@ -85,6 +86,24 @@ def test_age_stale_todos(repo: Repository) -> None:
 
 
 @pytest.mark.unit
+def test_due_todo_counts(repo: Repository) -> None:
+    """逾期/即将到期计数应精确且只统计 open。"""
+    now = time.time()
+    repo.add_todo(fingerprint="overdue", title="逾期", due_at=now - 3600)
+    repo.add_todo(fingerprint="today", title="今日", due_at=now + 3600)
+    repo.add_todo(fingerprint="later", title="稍后", due_at=now + 3 * 86400)
+    repo.add_todo(
+        fingerprint="done-overdue",
+        title="已完成逾期",
+        due_at=now - 3600,
+        status=TodoStatus.DONE,
+    )
+
+    assert repo.count_overdue_todos() == 1
+    assert repo.count_upcoming_due_todos(within_seconds=86400) == 1
+
+
+@pytest.mark.unit
 def test_contacts_upsert(repo: Repository) -> None:
     """联系人 upsert 与查询。"""
     repo.upsert_contact(username="u1", display="张三", nickname="三三", remark="备注")
@@ -133,15 +152,34 @@ def test_pending_files(repo: Repository) -> None:
 
     files = repo.list_pending_files()
     assert len(files) == 1
+    assert repo.count_pending_files() == 1
+    assert repo.count_pending_files(status=None) == 1
     assert files[0].file_name == "doc.pdf"
     assert files[0].is_pending
 
     fid = files[0].id
     assert fid is not None
+    bus = reset_event_bus()
+    seen: list[dict] = []
+    bus.subscribe(EventType.FILES_UPDATED, lambda **payload: seen.append(payload))
     repo.set_file_status(fid, FileStatus.HANDLED)
     assert repo.list_pending_files() == []
+    assert repo.count_pending_files() == 0
+    assert repo.count_pending_files(status=None) == 1
     handled = repo.list_pending_files(status=FileStatus.HANDLED)
     assert len(handled) == 1
+    assert seen == [{"file_id": fid, "status": "handled"}]
+
+
+@pytest.mark.unit
+def test_count_pending_files_large(repo: Repository) -> None:
+    """文件精确计数不受 list_pending_files 默认 limit 影响。"""
+    total = 125
+    for i in range(total):
+        repo.add_pending_file(fingerprint=f"file-{i}", file_name=f"{i}.pdf")
+
+    assert len(repo.list_pending_files()) == 100
+    assert repo.count_pending_files() == total
 
 
 @pytest.mark.unit

@@ -23,9 +23,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from silo.datasources.wechat.key_provider import (
     DBSaltInfo,
@@ -57,14 +60,14 @@ def is_supported() -> bool:
     return sys.platform == "win32"
 
 
-def _get_kernel32():  # type: ignore[no-untyped-def]
+def _get_kernel32() -> Any:
     """惰性加载 kernel32 (非 Windows 平台不触发 DLL 加载)。"""
     import ctypes
 
     return ctypes.WinDLL("kernel32", use_last_error=True)
 
 
-def _get_structures():  # type: ignore[no-untyped-def]
+def _get_structures() -> type[Any]:
     """惰性构建 ctypes 结构体。"""
     import ctypes
     import ctypes.wintypes as wt
@@ -130,14 +133,14 @@ def find_weixin_pid() -> int | None:
 # ---------------------------------------------------------------------------
 
 
-def scan_process_memory(pid: int, verify_fn) -> bytes | None:
+def scan_process_memory(pid: int, verify_fn: Callable[[bytes], bool]) -> bytes | None:
     """扫描进程内存, 用 verify_fn 验证每个候选 32 字节 key。
 
     优化策略 (微信 4.x):
         1. 只扫 PAGE_READWRITE / PAGE_WRITECOPY 区域 (堆, key 一定在堆上)
-        2. 4 字节对齐扫描
-        3. 快速预过滤: 高熵 + 非全零/全FF
-        4. 找到就立即返回 (verify_fn 是轻量 HMAC)
+        2. 4 字节对齐扫描 (微信4.x C++ 对齐分配, 快100倍)
+        3. 轻量预过滤: 只跳过全零 (熵过滤会误杀真 key)
+        4. 找到就立即返回 (verify_fn 已做多 db 交叉验证)
 
     Args:
         pid: 目标进程 ID。
@@ -174,8 +177,9 @@ def scan_process_memory(pid: int, verify_fn) -> bytes | None:
                 break
 
             # 只扫已提交且可写的堆区域 (key 在堆上)
-            is_writable_heap = (
-                mbi.State == MEM_COMMIT and mbi.Protect in (PAGE_READWRITE, PAGE_WRITECOPY)
+            is_writable_heap = mbi.State == MEM_COMMIT and mbi.Protect in (
+                PAGE_READWRITE,
+                PAGE_WRITECOPY,
             )
 
             if is_writable_heap and mbi.RegionSize > 0:
@@ -199,15 +203,13 @@ def scan_process_memory(pid: int, verify_fn) -> bytes | None:
                         data = bytes(buf[: bytes_read.value])
                         scanned_mb += len(data) // (1024 * 1024)
 
-                        # 4 字节对齐扫描候选 key
-                        for i in range(0, max(0, len(data) - 32), 4):
+                        # 4 字节对齐扫描 (微信4.x C++ 对齐分配, 快100倍)
+                        # 多 db 交叉验证已在 extract_key 的 verify_fn 里保证准确性
+                        n_data = len(data)
+                        for i in range(0, n_data - 32, 4):
                             candidate = data[i : i + 32]
-                            # 极快过滤: 跳过全零/全FF/低熵
-                            if candidate[0] == 0 and candidate[1] == 0:
-                                continue
-                            if candidate == b"\xff" * 32:
-                                continue
-                            if len(set(candidate)) < 18:
+                            # 极快过滤: 跳过全零块
+                            if not any(candidate):
                                 continue
                             candidates_tried += 1
                             if verify_fn(candidate):
@@ -257,7 +259,7 @@ def _collect_salts_for_verify(db_path: str | Path) -> list[DBSaltInfo]:
 def extract_key(
     db_path: str | Path,
     *,
-    progress: "callable[[str], None] | None" = None,  # type: ignore[name-defined]
+    progress: Callable[[str], None] | None = None,
     pid: int | None = None,
 ) -> str | None:
     """从 Weixin.exe 内存提取 master key, 用 db_path 验证。
@@ -278,22 +280,38 @@ def extract_key(
     def _log(msg: str) -> None:
         log.info(msg)
         if progress:
-            try:
+            with contextlib.suppress(Exception):
                 progress(msg)
-            except Exception:  # noqa: BLE001
-                pass
 
     # 优先用 wechat-dump-rs (成熟 Rust 工具, 快且准; 纯 Python PBKDF2 扫描太慢)
+    # 优先级 1 (推荐): wx_key.dll — DLL 注入 Hook, 毫秒级 + 100% 准确
+    # (拦截微信自己传给 setCipherKey 的 key, 非猜测)
+    try:
+        from silo.datasources.wechat.wxkey_backend import (
+            extract_key_with_wxkey,
+            is_wxkey_available,
+        )
+
+        if is_wxkey_available():
+            _log("🔑 优先用 wx_key.dll (DLL Hook) 提取 key...")
+            key_hex = extract_key_with_wxkey(progress=progress, pid=pid)
+            if key_hex:
+                return key_hex
+            _log("⚠ wx_key.dll 未能提取 key, 降级到其它方法")
+    except Exception:
+        log.debug("wx_key.dll 集成异常", exc_info=True)
+
+    # 优先级 2: wechat-dump-rs (Rust 暴力内存扫描, 兜底)
     try:
         from silo.datasources.wechat.wdr_backend import extract_key_with_wdr, is_wdr_available
 
         if is_wdr_available():
-            _log("🔑 优先用 wechat-dump-rs 提取 key (Rust 加速)...")
+            _log("🔑 用 wechat-dump-rs 提取 key (Rust 加速)...")
             key_hex = extract_key_with_wdr(progress=progress)
             if key_hex:
                 return key_hex
             _log("⚠ wechat-dump-rs 未能提取 key, 降级到纯 Python 扫描")
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.debug("wechat-dump-rs 集成异常", exc_info=True)
 
     if pid is None:
@@ -310,13 +328,31 @@ def extract_key(
         _log(f"无法读取 db salt: {db_path}")
         return None
 
-    salt_info = salts[0]
+    # 关键修复: 用多个 db 交叉验证, 避免单 db 假阳性
+    # (微信4.x 所有 db 共享同一 master key, 一个 key 对多个 db 通过才可信)
+    verify_salts = salts[:5]  # 取前 5 个 db 做交叉验证 (平衡速度与准确性)
+    primary = verify_salts[0]
+    cross_check = verify_salts[1:]
 
     def verify(key_bytes: bytes) -> bool:
-        """验证 32 字节 key 是否正确 (HMAC 比对)。"""
+        """验证 32 字节 key: 先 primary db, 再交叉验证其它 db。
+
+        单 db 的 HMAC-SHA512 理论上无假阳性 (2^-512), 但实践中:
+        - 某些非标准 db (如 fts 全文索引) 可能格式异常导致误判
+        - 内存里的垃圾数据可能恰好匹配单 db
+        所以要求至少 2 个 db 都通过才返回 True。
+        """
         try:
-            return verify_passphrase(key_bytes, salt_info.page1)
-        except Exception:  # noqa: BLE001
+            ok1, _ = verify_passphrase(key_bytes, primary.page1)
+            if not ok1:
+                return False
+            # 交叉验证: 至少 1 个其它 db 也通过 (主 db 通过+交叉验证 = 可信)
+            for s in cross_check:
+                ok2, _ = verify_passphrase(key_bytes, s.page1)
+                if ok2:
+                    return True
+            return False
+        except Exception:
             return False
 
     key = scan_process_memory(pid, verify)

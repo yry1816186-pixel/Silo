@@ -28,8 +28,12 @@ log = logging.getLogger(__name__)
 _REL_DAY_MAP = {
     "今天": 0,
     "今日": 0,
+    "今晚": 0,
+    "今早": 0,
     "明天": 1,
     "明日": 1,
+    "明晚": 1,
+    "明早": 1,
     "后天": 2,
     "大后天": 3,
 }
@@ -63,7 +67,7 @@ _WEEKDAY_MAP = {
 }
 
 # 模式: 相对天数 (今天/明天/后天/大后天)
-_RE_REL_DAY = re.compile(r"(今天|今日|明天|明日|后天|大后天)")
+_RE_REL_DAY = re.compile(r"(大后天|今天|今日|今晚|今早|明天|明日|明晚|明早|后天)")
 # 模式: 上/下周 + 星期
 _RE_WEEK = re.compile(
     r"(下下|下|这|本)?(周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天])"
@@ -72,16 +76,26 @@ _RE_WEEK = re.compile(
 _RE_BOUND = re.compile(r"(月底|月底前|年底|年底前|月初|年初|周末|这周末|下周末)")
 # 模式: 绝对日期 3月15日 / 3月15号 / 03-15 / 2026-03-15
 _RE_ABS_DATE = re.compile(r"(?:(\d{4})[年\-/\.])?(\d{1,2})\s*[月/\-\.](\d{1,2})\s*[日号]?")
-# 模式: 时间 - 上午/下午/晚上 + 点/:
+# 模式: 时间 - 必须有时段词或明确的 ":"/"点" 标记。
+# 不接受裸数字, 避免把 "3月15日" 的 "3" 误判成 03:00。
 _RE_TIME = re.compile(
-    r"(上午|下午|晚上|中午|早上|凌晨)?\s*(\d{1,2})\s*(?:[:：点](\d{0,2}))?\s*(?:分)?"
+    r"(?:(上午|下午|晚上|今晚|明晚|中午|早上|今早|明早|凌晨)\s*(\d{1,2})\s*(?:[:：点](\d{0,2}))?\s*(?:分)?"
+    r"|(?<![\d月/\-.])(\d{1,2})\s*[:：点]\s*(\d{0,2})?\s*(?:分)?)"
 )
 
 
-def _resolve_weekday(target: int, now: datetime, *, next_week: bool) -> datetime:
+def _resolve_weekday(
+    target: int,
+    now: datetime,
+    *,
+    weeks_ahead: int = 0,
+    current_week: bool = False,
+) -> datetime:
     """从 now 计算到 target isoweekday 的下一个日期。"""
     delta = target - now.isoweekday()
-    if next_week or delta < 0:
+    if weeks_ahead:
+        delta += weeks_ahead * 7
+    elif not current_week and delta < 0:
         delta += 7
     # delta == 0 表示今天就是这一天 → 取今天
     return (now + timedelta(days=delta)).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -90,7 +104,7 @@ def _resolve_weekday(target: int, now: datetime, *, next_week: bool) -> datetime
 def _apply_time(base: datetime, hour: int, minute: int, period: str | None) -> datetime:
     """把时间信息应用到日期 base 上。"""
     h = hour
-    if period in {"下午", "晚上"} and h < 12:
+    if period in {"下午", "晚上", "今晚", "明晚"} and h < 12:
         h += 12
     elif period == "中午" and h < 12:
         h = 12 if h == 0 else h
@@ -98,6 +112,79 @@ def _apply_time(base: datetime, hour: int, minute: int, period: str | None) -> d
         # 凌晨12点 = 0 点
         h -= 12
     return base.replace(hour=h, minute=minute, second=0, microsecond=0)
+
+
+def _resolve_base_date(text: str, now: datetime, zone: ZoneInfo) -> tuple[datetime | None, str]:
+    """从文本中解析日期部分, 不处理具体时分。"""
+    m = _RE_REL_DAY.search(text)
+    if m:
+        days = _REL_DAY_MAP[m.group(1)]
+        return (
+            (now + timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0),
+            m.group(0),
+        )
+
+    m = _RE_WEEK.search(text)
+    if m:
+        prefix, day_str = m.group(1) or "", m.group(2)
+        target_wd = _WEEKDAY_MAP.get(day_str)
+        if target_wd:
+            if prefix == "下下":
+                weeks_ahead = 2
+            elif prefix == "下":
+                weeks_ahead = 1
+            else:
+                weeks_ahead = 0
+            return (
+                _resolve_weekday(
+                    target_wd,
+                    now,
+                    weeks_ahead=weeks_ahead,
+                    current_week=prefix in {"这", "本"},
+                ),
+                m.group(0),
+            )
+
+    m = _RE_BOUND.search(text)
+    if m:
+        kw = m.group(1)
+        if "月底" in kw:
+            if now.month == 12:
+                base = now.replace(month=12, day=31, hour=23, minute=59, second=0, microsecond=0)
+            else:
+                next_mo = now.replace(
+                    month=now.month + 1, day=1, hour=23, minute=59, second=0, microsecond=0
+                )
+                base = next_mo - timedelta(days=1)
+        elif "年底" in kw:
+            base = now.replace(month=12, day=31, hour=23, minute=59, second=0, microsecond=0)
+        elif "月初" in kw:
+            base = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        elif "年初" in kw:
+            base = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+        else:
+            base = _resolve_weekday(
+                6,
+                now,
+                weeks_ahead=1 if "下" in kw else 0,
+                current_week="这" in kw,
+            )
+        return base, m.group(0)
+
+    m = _RE_ABS_DATE.search(text)
+    if m:
+        year = int(m.group(1)) if m.group(1) else now.year
+        month = int(m.group(2))
+        day = int(m.group(3))
+        try:
+            base = datetime(year, month, day, 0, 0, 0, tzinfo=zone)
+            if not m.group(1) and base < now:
+                base = base.replace(year=year + 1)
+            return base, m.group(0)
+        except ValueError:
+            return None, ""
+
+    return None, ""
 
 
 def parse_due_date(
@@ -128,73 +215,7 @@ def parse_due_date(
         now = now.replace(tzinfo=zone)
 
     # === 第一阶段: 抽取日期 ===
-    base_date: datetime | None = None
-    matched = ""
-
-    # 1. 相对天数 (今天/明天/后天)
-    m = _RE_REL_DAY.search(text)
-    if m:
-        days = _REL_DAY_MAP[m.group(1)]
-        base_date = (now + timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
-        matched = m.group(0)
-
-    # 2. 上/下周X
-    if base_date is None:
-        m = _RE_WEEK.search(text)
-        if m:
-            prefix, day_str = m.group(1) or "", m.group(2)
-            target_wd = _WEEKDAY_MAP.get(day_str)
-            if target_wd:
-                # "下" = 下周 (强制 +7), "这/本" = 本周 (允许今天), 无前缀 = 下一个
-                next_week = "下" in prefix
-                base_date = _resolve_weekday(target_wd, now, next_week=next_week)
-                matched = m.group(0)
-
-    # 3. 月底/年底等边界
-    if base_date is None:
-        m = _RE_BOUND.search(text)
-        if m:
-            kw = m.group(1)
-            if "月底" in kw:
-                # 当月最后一天 23:59
-                if now.month == 12:
-                    base_date = now.replace(
-                        month=12, day=31, hour=23, minute=59, second=0, microsecond=0
-                    )
-                else:
-                    next_mo = now.replace(
-                        month=now.month + 1, day=1, hour=23, minute=59, second=0, microsecond=0
-                    )
-                    base_date = next_mo - timedelta(days=1)
-            elif "年底" in kw:
-                base_date = now.replace(
-                    month=12, day=31, hour=23, minute=59, second=0, microsecond=0
-                )
-            elif "月初" in kw:
-                base_date = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-            elif "年初" in kw:
-                base_date = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
-            elif "周末" in kw:
-                # 下一个周六 (这周末 = 本周六, 下周末 = 下周六)
-                next_week = "下" in kw
-                base_date = _resolve_weekday(6, now, next_week=next_week)
-            matched = m.group(0)
-
-    # 4. 绝对日期 (3月15日 / 03-15 / 2026-03-15)
-    if base_date is None:
-        m = _RE_ABS_DATE.search(text)
-        if m:
-            year = int(m.group(1)) if m.group(1) else now.year
-            month = int(m.group(2))
-            day = int(m.group(3))
-            try:
-                base_date = datetime(year, month, day, 0, 0, 0, tzinfo=zone)
-                # 如果解析出来的日期已经过去且没指定年份, 推到明年
-                if not m.group(1) and base_date < now:
-                    base_date = base_date.replace(year=year + 1)
-                matched = m.group(0)
-            except ValueError:
-                pass  # 非法日期 (如 2月30日), 跳过
+    base_date, matched = _resolve_base_date(text, now, zone)
 
     # 没有日期信息就返回 None
     if base_date is None:
@@ -204,8 +225,12 @@ def parse_due_date(
     m = _RE_TIME.search(text)
     if m:
         period = m.group(1)
-        hour = int(m.group(2))
-        minute = int(m.group(3)) if m.group(3) else 0
+        if period:
+            hour = int(m.group(2))
+            minute = int(m.group(3)) if m.group(3) else 0
+        else:
+            hour = int(m.group(4))
+            minute = int(m.group(5)) if m.group(5) else 0
         try:
             base_date = _apply_time(base_date, hour, minute, period)
             matched = f"{matched} {m.group(0)}".strip()

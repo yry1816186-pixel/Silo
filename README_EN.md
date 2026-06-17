@@ -63,7 +63,7 @@ All data stays on your machine (unless you explicitly enable cloud).
 ### Option A: Download installer (recommended)
 
 See [Releases](https://github.com/yry1816186-pixel/Silo/releases):
-- `Silo-Setup-x.y.z.exe` — installer (with auto-update)
+- `Silo-Setup-vx.y.z.exe` — installer (with auto-update)
 - `Silo-Portable-x.y.z.zip` — portable (unzip & run)
 
 ### Option B: From source (developers)
@@ -74,9 +74,22 @@ cd silo
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-python -m silo init    # first-run wizard
-python -m silo         # start
+
+# 4. One-click setup (requires admin + WeChat logged in)
+#    Auto: download wx_key.dll → inject Hook to extract key → detect Ollama → first decryption
+python -m silo setup
+
+# 5. Start (auto-launches WeChat via companion launch)
+python -m silo
 ```
+
+> ⚠️ **`silo setup` needs admin privileges**: wx_key.dll injects into the WeChat
+> process via DLL Hook, requiring `PROCESS_ALL_ACCESS`. Right-click PowerShell →
+> "Run as administrator". First setup auto-downloads
+> [wx_key.dll](https://github.com/ycccccccy/wx_key/releases) (~50MB, with China mirrors).
+>
+> 💡 **LLM auto-config**: if [Ollama](https://ollama.com) is installed locally,
+> setup auto-detects and configures it as the LLM provider (fully on-device).
 
 ## 🏗 Architecture
 
@@ -113,18 +126,37 @@ pre-commit install
 ## 🗺 Roadmap
 
 - [x] Phase 0 — skeleton, CI/CD, quality gates
-- [ ] Phase 1 — Core layer
-- [ ] Phase 2 — Data source backends
-- [ ] Phase 3 — LLM layer
-- [ ] Phase 4 — Scheduler & platform
-- [ ] Phase 5 — PySide6 UI
-- [ ] Phase 6 — Distribution
+- [x] Phase R0–R6 — rescue fixes, domain refactor, LLM layer, plugin data sources,
+  UI, platform & distribution, quality/docs/release
+- [x] Phase F (v3.0.0) — usability overhaul: setup deadlock fix, companion launch,
+  quiet hours, settings hot-reload
+- [x] Phase G (v3.0.1) — decryption pipeline fix: rewrote SQLCipher 4 page assembly
+  to align with the wechat-dump-rs reference (9 round-trip tests); fixed backend
+  health_check triple bug; ruff fully green (94 historical lints cleared)
+- [x] **Phase H (v3.0.2) — end-to-end working (wx_key.dll integration)**:
+  switched from wechat-dump-rs (brute-force scan + DMCA'd) to
+  [ycccccccy/wx_key](https://github.com/ycccccccy/wx_key)'s **DLL injection Hook**
+  to extract the key (intercepts WeChat's own `setCipherKey` call — millisecond,
+  100% accurate); first `silo setup` auto-downloads wx_key.dll + detects Ollama +
+  triggers first decryption; verified 21/21 db pass, decrypted 10726 contacts +
+  390 message tables
+- [x] **Phase I (v3.0.3) — zero-CLI experience (double-click to use)**:
+  double-click the desktop icon completes all initialization automatically (no
+  `silo setup` needed); launching Silo brings up WeChat, quitting Silo closes
+  WeChat (graceful exit + force fallback); reuses valid existing key to skip
+  re-extraction
 
 ## ⚖️ Legal
 
 - Licensed under **AGPL-3.0-or-later**
 - Use only to analyze **your own** data; comply with applicable laws
-- This repo contains **no** code to bypass software encryption; data reading
-  relies on upstream open-source tooling
+- **Decryption**: this repo ships SQLCipher 4 standard crypto **primitives**
+  (PBKDF2-HMAC-SHA512 key derivation + AES-256-CBC + HMAC-SHA512 in
+  `key_provider.py` + `db_decryptor.py`), algorithm **byte-aligned** with the
+  open-source reference [wechat-dump-rs](https://github.com/0xlane/wechat-dump-rs)
+- **Key extraction**: the master key is obtained via [wx_key](https://github.com/ycccccccy/wx_key)
+  (MIT) DLL injection Hook. This repo **does not distribute** wx_key.dll; it is
+  auto-downloaded from its official GitHub release on first `silo setup`. This
+  repo provides only the ctypes bridge (`wxkey_backend.py`)
 
 > 中文版请见 [README.md](README.md)

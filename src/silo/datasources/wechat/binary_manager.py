@@ -208,7 +208,7 @@ def download_backend(
             expected_sha = _fetch_remote_sha(repo, version, platform.key, use_mirrors)
             if expected_sha:
                 log.info("从 release manifest 拿到 %s 的 SHA256", platform.key)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             log.warning("拉取远程 SHA manifest 失败: %s", e)
 
     if not expected_sha:
@@ -263,9 +263,7 @@ def _download(url: str, target: Path) -> None:
         shutil.copyfileobj(resp, f)
 
 
-def _fetch_remote_sha(
-    repo: str, version: str, platform_key: str, use_mirrors: bool = True
-) -> str:
+def _fetch_remote_sha(repo: str, version: str, platform_key: str, use_mirrors: bool = True) -> str:
     """从 release 附带的 SHA256 manifest 动态拉取指纹 (F3 新增)。
 
     manifest 文件名约定: ``silo-backend-sha256.json``, 内容形如::
@@ -288,7 +286,7 @@ def _fetch_remote_sha(
                 data = json.loads(resp.read().decode("utf-8"))
             sha = data.get(platform_key, "")
             if sha:
-                return sha
+                return str(sha)
         except (OSError, json.JSONDecodeError, ValueError) as e:
             log.debug("manifest 拉取失败 (%s): %s", url, e)
             continue

@@ -16,11 +16,13 @@ wechat-dump-rs (0xlane) 是成熟的微信 4.0 数据库解密工具:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -87,7 +89,7 @@ def is_wdr_available() -> bool:
 def extract_key_with_wdr(
     *,
     timeout: int = 120,
-    progress: "callable[[str], None] | None" = None,  # type: ignore[name-defined]
+    progress: Callable[[str], None] | None = None,
 ) -> str | None:
     """用 wechat-dump-rs -k 从运行中的微信进程提取 master key。
 
@@ -109,10 +111,8 @@ def extract_key_with_wdr(
     def _log(msg: str) -> None:
         log.info(msg)
         if progress:
-            try:
+            with contextlib.suppress(Exception):
                 progress(msg)
-            except Exception:  # noqa: BLE001
-                pass
 
     _log(f"🔑 调用 wechat-dump-rs 提取 key: {wdr}")
     try:
@@ -161,7 +161,7 @@ def decrypt_with_wdr(
     key_hex: str,
     *,
     timeout: int = 600,
-    progress: "callable[[str], None] | None" = None,  # type: ignore[name-defined]
+    progress: Callable[[str], None] | None = None,
 ) -> bool:
     """用 wechat-dump-rs 解密 db 目录。
 
@@ -190,10 +190,8 @@ def decrypt_with_wdr(
     def _log(msg: str) -> None:
         log.info(msg)
         if progress:
-            try:
+            with contextlib.suppress(Exception):
                 progress(msg)
-            except Exception:  # noqa: BLE001
-                pass
 
     dbs = [p for p in db_dir.rglob("*.db") if not p.name.endswith(("-wal", "-shm", "-journal"))]
     _log(f"🔐 用 wechat-dump-rs 解密 {len(dbs)} 个 db...")
@@ -227,7 +225,7 @@ def decrypt_with_wdr(
 def decrypt_all_with_wdr(
     *,
     timeout: int = 600,
-    progress: "callable[[str], None] | None" = None,  # type: ignore[name-defined]
+    progress: Callable[[str], None] | None = None,
 ) -> Path | None:
     """用 wechat-dump-rs -a 自动模式: 提取 key + 解密所有 db。
 
@@ -241,10 +239,8 @@ def decrypt_all_with_wdr(
     def _log(msg: str) -> None:
         log.info(msg)
         if progress:
-            try:
+            with contextlib.suppress(Exception):
                 progress(msg)
-            except Exception:  # noqa: BLE001
-                pass
 
     _log("🚀 wechat-dump-rs -a 自动模式 (提取 key + 解密所有 db)...")
     try:

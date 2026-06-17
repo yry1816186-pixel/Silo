@@ -58,7 +58,7 @@
 
 前往 [Releases](https://github.com/yry1816186-pixel/Silo/releases) 下载最新版:
 
-- **`Silo-Setup-x.y.z.exe`** — 安装版(推荐,带自动更新)
+- **`Silo-Setup-vx.y.z.exe`** — 安装版(推荐,带自动更新)
 - **`Silo-Portable-x.y.z.zip`** — 便携版(解压即用)
 
 > 🇨🇳 国内访问 GitHub 慢?Releases 页面同时提供阿里云/USTC 镜像下载链接。
@@ -77,13 +77,22 @@ python -m venv .venv
 # 3. 安装(含开发依赖)
 pip install -e ".[dev]"
 
-# 4. 一键自动配置微信 (自动发现目录 + 启动微信 + 提取密钥 + 写入配置)
+# 4. 一键自动配置微信 (需管理员权限 + 微信已登录)
+#    自动: 下载 wx_key.dll → 注入微信 Hook 提取密钥 → 检测 Ollama → 首次解密
 python -m silo setup
 
 # 5. 启动 (启动时自动带起微信, 见"微信联动启动"功能)
 python -m silo
 ```
 
+> ⚠️ **`silo setup` 需要管理员权限**: wx_key.dll 通过 DLL 注入 Hook 微信进程,
+> 需要 `PROCESS_ALL_ACCESS`。请右键 PowerShell → "以管理员身份运行"。
+> 首次 setup 会自动下载 [wx_key.dll](https://github.com/ycccccccy/wx_key/releases)
+> (约 50MB, 含国内镜像加速)。
+>
+> 💡 **LLM 自动配置**: 如果本地装了 [Ollama](https://ollama.com), setup 会自动
+> 检测并配置为 LLM provider (数据全程本地)。没装也不影响, setup 会提示安装方法。
+>
 > 💡 **微信联动**: 默认开启"启动 Silo 自动带起微信"。想反向(微信启动带起 Silo)
 > 运行 `python -m silo companion install`。查看联动状态用 `python -m silo companion status`。
 
@@ -179,6 +188,20 @@ pre-commit install
   修复 `silo setup` 挂死 / 密钥提取导入断链 / collect_db_salts 类型 bug /
   通知线程安全 / 更新器签名恒 True / 设置 PII+预算装饰控件;
   新增 **微信↔Silo 联动启动** / **免打扰时段** / 设置热重载 / Rust SHA manifest 动态拉取
+- [x] **Phase G (v3.0.1) — 解密链路修复**:
+  重写 `db_decryptor.py` SQLCipher 4 页面组装算法 (逐字对齐 wechat-dump-rs
+  参考实现, 保留 reserve 区, 9 个 round-trip 测试验证);
+  修复 `backend.py` health_check 三重 bug; 顺手修 settings.py NameError /
+  companion.py 可变默认值等真 bug; ruff 全绿 (94 个历史 lint 清零)
+- [x] **Phase H (v3.0.2) — 端到端打通 (wx_key.dll 集成)**:
+  放弃 wechat-dump-rs (暴力扫描 + DMCA), 改用 [ycccccccy/wx_key]
+  (https://github.com/ycccccccy/wx_key) 的 **DLL 注入 Hook** 方案提取密钥
+  (微信自己调用 `setCipherKey` 时拦截, 毫秒级 100% 准确);
+  首次 `silo setup` 自动下载 wx_key.dll + 检测 Ollama 自动配置 + 触发首次解密;
+  真机验证 21/21 db 通过, 解密出 10726 联系人 + 390 消息表
+- [x] **Phase I (v3.0.3) — 零命令行体验 (双击即用)**:
+  双击桌面图标自动完成全部初始化 (无需 `silo setup`); 启动 silo 带起微信,
+  退出 silo 关闭微信 (优雅退出 + 强制兜底); 已有有效 key 自动复用跳过提取
 
 **未来规划:**
 - 邮件数据源 (IMAP) / Telegram / 更多 IM 集成
@@ -191,13 +214,15 @@ pre-commit install
 
 - 本项目以 **AGPL-3.0** 开源
 - 本工具仅用于分析**你自己的**数据。请遵守相关法律法规
-- **关于加密数据读取**: 本仓库包含 SQLCipher 标准密码学**验证原语**
-  (PBKDF2-HMAC-SHA512 密钥派生 + 页 1 HMAC 比对, 在 `key_provider.py`),
-  用于校验用户自备的 master key 是否正确。本仓库**不含**进程注入、内存扫描
-  或任何针对微信客户端本身的逆向代码 —— master key 必须由用户自行使用
-  开源工具 (如 `wx_key`) 从自己的进程获取后提供给 silo
-- 解密本身由上游开源 Rust 项目 (如 `wechat-decrypt`) 的预编译二进制完成,
-  带签名与 SHA256 校验, 本仓库仅提供桥接逻辑
+- **关于加密数据读取**: 本仓库包含 SQLCipher 4 标准密码学**解密原语**
+  (PBKDF2-HMAC-SHA512 密钥派生 + AES-256-CBC + HMAC-SHA512, 在
+  `key_provider.py` + `db_decryptor.py`), 用于解密用户自有的微信数据库。
+  解密算法**逐字对齐**开源参考实现 [wechat-dump-rs]
+  (https://github.com/0xlane/wechat-dump-rs/blob/master/wxdump/src/lib.rs)
+- **关于密钥提取**: master key 由 [wx_key](https://github.com/ycccccccy/wx_key)
+  (MIT 许可) 的 DLL 注入 Hook 方式获取。本仓库**不分发** wx_key.dll, 首次
+  `silo setup` 时从其官方 GitHub release 自动下载。本项目仅提供 ctypes 桥接
+  调用 (`wxkey_backend.py`), 不含 DLL 源码
 - 详见 [SECURITY.md](SECURITY.md) 与 [免责声明](docs/legal.md)
 
 ## 📄 License

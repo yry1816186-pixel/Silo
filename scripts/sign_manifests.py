@@ -24,6 +24,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="签名更新 manifest")
     parser.add_argument("--key", help="私钥路径")
     parser.add_argument("--dist-dir", default="dist", help="dist 目录")
+    parser.add_argument(
+        "--require-key",
+        action="store_true",
+        help="未配置签名密钥时返回失败 (Release CI 必须启用)",
+    )
     args = parser.parse_args()
 
     dist = Path(args.dist_dir)
@@ -38,10 +43,23 @@ def main() -> int:
     if args.key:
         key_material = Path(args.key).read_bytes()
     elif env_key := os.environ.get("SILO_UPDATE_SIGNING_KEY"):
-        key_material = base64.b64decode(env_key)
+        try:
+            key_material = base64.b64decode(env_key)
+        except Exception as e:
+            print(f"✗ SILO_UPDATE_SIGNING_KEY 不是有效 base64: {e}", file=sys.stderr)
+            return 1
+    else:
+        dev_key = Path.home() / ".silo" / "SigningKey"
+        if dev_key.exists():
+            key_material = dev_key.read_bytes()
 
     if key_material is None:
-        print("⚠️  未配置签名密钥, 跳过签名", file=sys.stderr)
+        msg = "未配置签名密钥"
+        if args.require_key:
+            print(f"✗ {msg}; Release CI 不能发布未签名 manifest", file=sys.stderr)
+            print("  请配置 SILO_UPDATE_SIGNING_KEY secret", file=sys.stderr)
+            return 1
+        print(f"⚠️  {msg}, 跳过签名", file=sys.stderr)
         print("   CI release 会通过 SILO_UPDATE_SIGNING_KEY secret 自动签名", file=sys.stderr)
         return 0
 
@@ -49,6 +67,9 @@ def main() -> int:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     except ImportError:
+        if args.require_key:
+            print("✗ cryptography 库未安装, 无法签名", file=sys.stderr)
+            return 1
         print("⚠️  cryptography 库未安装, 跳过签名", file=sys.stderr)
         return 0
 

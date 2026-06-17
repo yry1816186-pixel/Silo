@@ -1,8 +1,8 @@
 site_name: 思路 Silo 文档
 site_description: 本地优先的智能事务助手
-site_url: https://silo-assistant.github.io/silo
-repo_url: https://github.com/silo-assistant/silo
-repo_name: silo-assistant/silo
+site_url: https://yry1816186-pixel.github.io/Silo
+repo_url: https://github.com/yry1816186-pixel/Silo
+repo_name: yry1816186-pixel/Silo
 edit_uri: edit/main/docs/
 
 theme:
@@ -69,6 +69,6 @@ plugins:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/silo-assistant/silo
+      link: https://github.com/yry1816186-pixel/Silo
 
 copyright: Copyright &copy; 2026 思路 Silo Contributors (AGPL-3.0)

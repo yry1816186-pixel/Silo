@@ -13,7 +13,7 @@
 - [ ] 代码通过 `mypy` 类型检查(strict 模式)
 - [ ] 新增/修改的逻辑有对应测试,整体覆盖率不低于 80%
 - [ ] commit message 遵循 [Conventional Commits](https://www.conventionalcommits.org/)
-- [ ] 如果是新增功能,先在 [Discussions](https://github.com/silo-assistant/silo/discussions) 讨论过
+- [ ] 如果是新增功能,先在 [Discussions](https://github.com/yry1816186-pixel/Silo/discussions) 讨论过
 
 ## 🛠 开发环境搭建
 
@@ -126,7 +126,7 @@ Closes #42
 
 ## 💡 提议功能
 
-先在 [Discussions](https://github.com/silo-assistant/silo/discussions) 的 "Ideas" 区发帖讨论,
+先在 [Discussions](https://github.com/yry1816186-pixel/Silo/discussions) 的 "Ideas" 区发帖讨论,
 达成共识后再开 issue。这样避免重复劳动。
 
 ## ⚖️ 行为准则
@@ -136,5 +136,5 @@ Closes #42
 
 ## ❓ 有疑问?
 
-- 💬 [GitHub Discussions](https://github.com/silo-assistant/silo/discussions)
+- 💬 [GitHub Discussions](https://github.com/yry1816186-pixel/Silo/discussions)
 - 📧 私密安全问题:[SECURITY.md](SECURITY.md)

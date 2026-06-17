@@ -129,6 +129,32 @@ def test_analyzer_extracts_files(repo: Repository) -> None:
 
 
 @pytest.mark.unit
+def test_analyzer_ignores_self_sent_files(repo: Repository) -> None:
+    """自己发出的文件不应变成待处理文件提醒。"""
+    provider = _MockProvider()
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="f-1",
+            timestamp=100,
+            chat_id="c1",
+            chat_display="项目群",
+            sender_id="self_wxid",
+            sender_display="我",
+            msg_type=MessageType.FILE,
+            text="我发了报告",
+            file_name="报告.pdf",
+            file_size=1024,
+        )
+    ]
+    win = ChatWindow(chat_id="c1", chat_display="项目群", is_group=True, messages=msgs)
+    result = analyzer.analyze([win], repo, self_username="self_wxid")
+    assert result.files == []
+
+
+@pytest.mark.unit
 def test_analyzer_skips_low_weight(repo: Repository) -> None:
     """低权重会话被跳过。"""
     provider = _MockProvider()
@@ -145,7 +171,7 @@ def test_analyzer_skips_low_weight(repo: Repository) -> None:
 
 @pytest.mark.unit
 def test_analyzer_llm_disabled(repo: Repository) -> None:
-    """LLM 不可用时仅规则模式 (不提取待办)。"""
+    """LLM 不可用时启用保守规则兜底。"""
     provider = _MockProvider(available=False)
     cfg = LLMConfig(provider=LLMProvider.OLLAMA)
     analyzer = Analyzer(cfg, provider=provider)
@@ -165,7 +191,144 @@ def test_analyzer_llm_disabled(repo: Repository) -> None:
     win = ChatWindow(chat_id="c1", chat_display="张三", is_group=False, messages=msgs)
     result = analyzer.analyze([win], repo)
     assert result.llm_enabled is False
-    # 文件仍提取 (规则), 但 todos 为空 (无 LLM)
+    assert len(result.todos) == 1
+    todo = result.todos[0]
+    assert todo.title == "明天10点前把报告发我"
+    assert todo.due_hint
+    assert todo.extracted_from_msg_fp == "f1"
+    assert 0.45 <= todo.confidence <= 0.78
+
+
+@pytest.mark.unit
+def test_analyzer_rule_fallback_keeps_dont_forget_tasks(repo: Repository) -> None:
+    """规则兜底不应把"不要忘记/别忘了"误判成取消类否定。"""
+    provider = _MockProvider(available=False)
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="f1",
+            timestamp=100,
+            chat_id="c1",
+            chat_display="导师",
+            sender_id="u1",
+            sender_display="导师",
+            msg_type=MessageType.TEXT,
+            text="不要忘记明天10点交报告",
+        ),
+        RawMessage(
+            source_id="2",
+            fingerprint="f2",
+            timestamp=110,
+            chat_id="c1",
+            chat_display="导师",
+            sender_id="u1",
+            sender_display="导师",
+            msg_type=MessageType.TEXT,
+            text="别忘了周五前交论文",
+        ),
+    ]
+    win = ChatWindow(chat_id="c1", chat_display="导师", is_group=False, messages=msgs)
+    result = analyzer.analyze([win], repo)
+
+    assert [t.extracted_from_msg_fp for t in result.todos] == ["f1", "f2"]
+
+
+@pytest.mark.unit
+def test_analyzer_rule_fallback_does_not_treat_bieren_as_negative(repo: Repository) -> None:
+    """规则兜底不应把"别人/别的同事"里的"别"误判为取消。"""
+    provider = _MockProvider(available=False)
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="f1",
+            timestamp=100,
+            chat_id="c1",
+            chat_display="项目群",
+            sender_id="u1",
+            sender_display="李四",
+            msg_type=MessageType.TEXT,
+            text="别人说明天10点前把报告发我",
+        ),
+        RawMessage(
+            source_id="2",
+            fingerprint="f2",
+            timestamp=110,
+            chat_id="c1",
+            chat_display="项目群",
+            sender_id="u1",
+            sender_display="李四",
+            msg_type=MessageType.TEXT,
+            text="别的同事提醒周五前提交材料",
+        ),
+    ]
+    win = ChatWindow(chat_id="c1", chat_display="项目群", is_group=True, messages=msgs)
+    result = analyzer.analyze([win], repo)
+
+    assert [t.extracted_from_msg_fp for t in result.todos] == ["f1", "f2"]
+
+
+@pytest.mark.unit
+def test_analyzer_rule_fallback_filters_real_cancellations(repo: Repository) -> None:
+    """规则兜底仍应过滤真实取消/无需处理语义。"""
+    provider = _MockProvider(available=False)
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="f1",
+            timestamp=100,
+            chat_id="c1",
+            chat_display="项目群",
+            sender_id="u1",
+            sender_display="李四",
+            msg_type=MessageType.TEXT,
+            text="别提交报告了, 明天不用处理",
+        ),
+        RawMessage(
+            source_id="2",
+            fingerprint="f2",
+            timestamp=110,
+            chat_id="c1",
+            chat_display="项目群",
+            sender_id="u1",
+            sender_display="李四",
+            msg_type=MessageType.TEXT,
+            text="明天10点的材料已经处理",
+        ),
+    ]
+    win = ChatWindow(chat_id="c1", chat_display="项目群", is_group=True, messages=msgs)
+    result = analyzer.analyze([win], repo)
+
+    assert result.todos == []
+
+
+@pytest.mark.unit
+def test_analyzer_rule_fallback_ignores_chatter(repo: Repository) -> None:
+    """规则兜底不应把普通闲聊当待办。"""
+    provider = _MockProvider(available=False)
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="f1",
+            timestamp=100,
+            chat_id="c1",
+            chat_display="张三",
+            sender_id="s1",
+            sender_display="李四",
+            msg_type=MessageType.TEXT,
+            text="今天下午天气不错, 晚点一起吃饭吗?",
+        ),
+    ]
+    win = ChatWindow(chat_id="c1", chat_display="张三", is_group=False, messages=msgs)
+    result = analyzer.analyze([win], repo)
+    assert result.llm_enabled is False
     assert result.todos == []
 
 
@@ -199,8 +362,62 @@ def test_analyzer_llm_extracts_todos(repo: Repository) -> None:
 
 
 @pytest.mark.unit
+def test_analyzer_todo_has_evidence_metadata(repo: Repository) -> None:
+    """LLM 待办会归因到触发消息, 并保留发送人/置信度。"""
+    provider = _MockProvider(
+        response_content=(
+            '{"todos": [{"title": "提交季度报告", "priority": 1, '
+            '"due_hint": "明天10点", "confidence": 0.82}]}'
+        )
+    )
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="fp-chat",
+            timestamp=100,
+            chat_id="c1",
+            chat_display="工作群",
+            sender_id="u1",
+            sender_display="同事甲",
+            msg_type=MessageType.TEXT,
+            text="大家下午茶到了",
+        ),
+        RawMessage(
+            source_id="2",
+            fingerprint="fp-report",
+            timestamp=200,
+            chat_id="c1",
+            chat_display="工作群",
+            sender_id="u2",
+            sender_display="王老师",
+            msg_type=MessageType.TEXT,
+            text="明天10点前提交季度报告",
+        ),
+    ]
+    win = ChatWindow(chat_id="c1", chat_display="工作群", is_group=False, messages=msgs)
+    result = analyzer.analyze([win], repo)
+
+    assert len(result.todos) == 1
+    todo = result.todos[0]
+    assert todo.extracted_from_msg_fp == "fp-report"
+    assert todo.source_sender == "王老师"
+    assert todo.source_sender_id == "u2"
+    assert todo.source_msg_ts == 200
+    assert 0.0 < todo.confidence <= 1.0
+
+    added, _ = persist_analysis_result(result, repo)
+    assert added == 1
+    saved = repo.list_todos(status=None)[0]
+    assert saved.extracted_from_msg_fp == "fp-report"
+    assert saved.source_sender == "王老师"
+    assert saved.confidence == pytest.approx(todo.confidence)
+
+
+@pytest.mark.unit
 def test_analyzer_llm_failure_graceful(repo: Repository) -> None:
-    """LLM 调用失败时优雅降级 (不崩溃, 返回空 todos)。"""
+    """LLM 调用失败时优雅降级到保守规则兜底。"""
     provider = MagicMock(spec=LLMProviderBase)
     provider.is_available.return_value = True
     provider.is_local = True
@@ -224,8 +441,8 @@ def test_analyzer_llm_failure_graceful(repo: Repository) -> None:
     ]
     win = ChatWindow(chat_id="c1", chat_display="张三", is_group=False, messages=msgs)
     result = analyzer.analyze([win], repo)
-    # 不崩溃, todos 为空
-    assert result.todos == []
+    assert len(result.todos) == 1
+    assert result.todos[0].title == "明天10点前把报告发我"
 
 
 # ---- persist_analysis_result ----

@@ -12,6 +12,8 @@
 import sys
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
 block_cipher = None
 
 a = Analysis(
@@ -19,10 +21,21 @@ a = Analysis(
     pathex=["src"],
     binaries=[],
     datas=[
-        # 打包资源 (主题 QSS / 图标等)
         ("installer/silo.ico", "."),
+        *collect_data_files(
+            "silo.ui.resources",
+            includes=[
+                "icons/*.svg",
+                "illustrations/*.svg",
+                "fonts/*.ttf",
+                "fonts/*.otf",
+                "i18n/*.ts",
+                "i18n/*.qm",
+            ],
+        ),
     ],
     hiddenimports=[
+        *collect_submodules("silo"),
         # LiteLLM 需要的 provider 子模块
         "litellm",
         # keyring 后端 (Win Credential Manager)

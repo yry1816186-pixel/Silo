@@ -138,17 +138,19 @@ def test_extract_todo_candidates_valid() -> None:
     llm_result = {
         "todos": [
             {"title": "交报告", "detail": "李四说的", "priority": 1, "due_hint": "明天"},
+            {"title": "报名", "priority": 2},  # 中文两字待办应保留
             {"title": "ab", "priority": 2},  # 太短, 跳过
             {"title": "正常待办", "priority": "invalid"},  # priority 容错
             {"title": "", "priority": 1},  # 空 title
         ]
     }
     candidates = extract_todo_candidates(llm_result, min_title_length=3)
-    assert len(candidates) == 2
+    assert len(candidates) == 3
     assert candidates[0]["title"] == "交报告"
     assert candidates[0]["priority"] == 1
+    assert candidates[1]["title"] == "报名"
     # invalid priority -> 3
-    assert candidates[1]["priority"] == 3
+    assert candidates[2]["priority"] == 3
 
 
 @pytest.mark.unit
@@ -163,6 +165,22 @@ def test_extract_todo_candidates_priority_bounds() -> None:
     candidates = extract_todo_candidates(llm_result, min_title_length=1)
     assert candidates[0]["priority"] == 1
     assert candidates[1]["priority"] == 3
+
+
+@pytest.mark.unit
+def test_extract_todo_candidates_confidence() -> None:
+    """confidence 被归一化到 0-1。"""
+    llm_result = {
+        "todos": [
+            {"title": "提交报告", "priority": 1, "confidence": "82"},
+            {"title": "确认报名", "priority": 2, "confidence": 0.6},
+            {"title": "准备材料", "priority": 2},
+        ]
+    }
+    candidates = extract_todo_candidates(llm_result, min_title_length=1)
+    assert candidates[0]["confidence"] == pytest.approx(0.82)
+    assert candidates[1]["confidence"] == pytest.approx(0.6)
+    assert candidates[2]["confidence"] == 0.0
 
 
 @pytest.mark.unit

@@ -60,6 +60,7 @@ class EventType(StrEnum):
     LLM_PROVIDER_CHANGED = "llm.provider_changed"
     LLM_CALL_STARTED = "llm.call_started"
     LLM_CALL_FINISHED = "llm.call_finished"
+    LLM_ANALYSIS_PROGRESS = "llm.analysis_progress"  # 批量分析进度 (done, total)
 
     # ---- 应用生命周期 ----
     APP_STARTED = "app.started"

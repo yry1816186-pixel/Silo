@@ -39,8 +39,12 @@ End If
 ' 3. 用 cmd /c 包装: 在同一 cmd 进程里 set 环境变量, 再用 start /B 无窗口启动 pythonw
 '    这样环境变量必然被子进程继承 (VBScript Environment 对象的修改不会传递,
 '    但 cmd 内联 set 会在该 cmd 会话内生效, start 继承它)
+'
+'    Bug 修复 (头号故障): 原来这里设了 SILO_DEV=1, 会让应用读写 <项目>/_dev_data/
+'    而不是用户的 %APPDATA%/silo/。从桌面快捷方式启动时, 真实数据库在
+'    %APPDATA%/silo/silo.db, 而 SILO_DEV 模式下读到的是空的 _dev_data/,
+'    导致界面"内容空白"。生产快捷方式绝不能开 SILO_DEV。
 cmdLine = "cmd /c set PYTHONPATH=" & siloRoot & "\src" & _
-          " && set SILO_DEV=1" & _
           " && cd /d """ & siloRoot & """" & _
           " && start """" /B """ & pythonw & """ -m silo"
 

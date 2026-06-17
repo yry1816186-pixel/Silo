@@ -17,6 +17,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+# v4: 配色 token 化 (替代散落的硬编码 #3498DB / #E67E22 / #5DADE2)
+from PySide6.QtCore import Qt as _Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -24,19 +26,43 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidgetItem,
     QMessageBox,
+    QPushButton,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from silo.ui.themes.manager import get_palette
+
 if TYPE_CHECKING:
     from silo.core.config import SiloSettings
 
 log = logging.getLogger(__name__)
+
+
+# v4: 当前主题配色 (用于内联 hint 文字色)。主题切换时 QSS 会重算, 这里惰性解析。
+def _current_accent_info() -> str:
+    try:
+        from silo.core.config import load_settings
+
+        return get_palette(load_settings().ui.theme).accent_info
+    except Exception:
+        return "#2383E2"  # Notion blue 兜底
+
+
+def _current_accent_warning() -> str:
+    try:
+        from silo.core.config import load_settings
+
+        return get_palette(load_settings().ui.theme).accent_warning
+    except Exception:
+        return "#D9730D"
 
 
 class SettingsDialog(QDialog):
@@ -62,14 +88,14 @@ class SettingsDialog(QDialog):
     def _build_ui(self, settings: SiloSettings) -> None:
         layout = QVBoxLayout(self)
         tabs = QTabWidget()
-        tabs.addTab(self._build_general_tab(settings), "通用")
-        tabs.addTab(self._build_llm_tab(settings), "LLM")
-        tabs.addTab(self._build_datasources_tab(settings), "数据源")
-        tabs.addTab(self._build_companion_tab(settings), "微信联动")
-        tabs.addTab(self._build_privacy_tab(settings), "隐私")
+        tabs.addTab(self._build_general_tab(settings), "⚙️  通用")
+        tabs.addTab(self._build_llm_tab(settings), "🧠  LLM")
+        tabs.addTab(self._build_datasources_tab(settings), "🔌  数据源")
+        tabs.addTab(self._build_companion_tab(settings), "💬  微信联动")
+        tabs.addTab(self._build_privacy_tab(settings), "🔒  隐私")
         layout.addWidget(tabs)
 
-        # 确定/取消
+        # 确定/取消 + 恢复默认 (v3)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -115,41 +141,228 @@ class SettingsDialog(QDialog):
         return tab
 
     def _build_llm_tab(self, settings: SiloSettings) -> QWidget:
+        """v3.2: 重做 LLM tab — 丰富模型选择 + 设备推荐 + 拉模型引导。"""
         tab = QWidget()
-        form = QFormLayout(tab)
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(10)
+
+        # ---- 设备信息 ----
+        from silo.llm.models import detect_device_tier, get_device_ram_gb
+
+        ram = get_device_ram_gb()
+        tier = detect_device_tier()
+        tier_name = {"low": "低配", "mid": "中配", "high": "高配"}.get(tier, "未知")
+        dev_label = QLabel(f"💻 设备: {ram}GB 内存 ({tier_name})")
+        dev_label.setObjectName("dim")
+        layout.addWidget(dev_label)
+
+        # ---- Provider 选择 ----
+        prov_box = QGroupBox("模型来源")
+        prov_layout = QFormLayout(prov_box)
 
         self._provider_combo = QComboBox()
         from silo.llm.provider import available_providers
 
-        for p in list(available_providers()):
-            self._provider_combo.addItem(p.value)
-        # 加上 "none" 选项
+        for prov in list(available_providers()):
+            self._provider_combo.addItem(prov.value)
         self._provider_combo.insertItem(0, "none")
-        form.addRow("Provider:", self._provider_combo)
+        self._provider_combo.currentTextChanged.connect(self._on_llm_provider_changed)
+        prov_layout.addRow("来源:", self._provider_combo)
 
-        self._model_edit = QLineEdit()
-        form.addRow("模型:", self._model_edit)
+        layout.addWidget(prov_box)
+
+        # ---- 模型选择区 (随 provider 动态变化) ----
+        self._model_box = QGroupBox("模型选择")
+        self._model_layout = QVBoxLayout(self._model_box)
+
+        # 模型下拉 (推荐模型 + 已装模型)
+        self._model_combo = QComboBox()
+        self._model_combo.setEditable(True)  # 允许手动输入自定义模型
+        self._model_layout.addWidget(QLabel("选择或输入模型:"))
+        self._model_layout.addWidget(self._model_combo)
+
+        # 拉模型引导 (仅 ollama 显示)
+        self._pull_hint = QLabel()
+        self._pull_hint.setWordWrap(True)
+        self._pull_hint.setStyleSheet(f"color: {_current_accent_info()}; padding: 4px;")
+        self._pull_hint.setTextInteractionFlags(_Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._model_layout.addWidget(self._pull_hint)
+
+        # v4: 下载按钮 (后台下载推荐模型, 带实时进度)
+        self._pull_btn = QPushButton("⬇ 下载推荐模型")
+        self._pull_btn.clicked.connect(self._on_pull_clicked)
+        self._model_layout.addWidget(self._pull_btn)
+        self._pull_progress = QLabel()  # 进度文字 (下载时显示)
+        self._pull_progress.setObjectName("dim")
+        self._pull_progress.hide()
+        self._model_layout.addWidget(self._pull_progress)
+
+        # 已装模型状态
+        self._installed_label = QLabel()
+        self._installed_label.setObjectName("dim")
+        self._model_layout.addWidget(self._installed_label)
+
+        layout.addWidget(self._model_box)
+
+        # ---- 连接参数 ----
+        conn_box = QGroupBox("连接参数")
+        conn_form = QFormLayout(conn_box)
 
         self._host_edit = QLineEdit()
-        form.addRow("Host (本地):", self._host_edit)
+        conn_form.addRow("Host (本地服务):", self._host_edit)
 
         self._apikey_edit = QLineEdit()
         self._apikey_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow("API Key (云端):", self._apikey_edit)
+        self._apikey_edit.setPlaceholderText("sk-...")
+        conn_form.addRow("API Key (云端):", self._apikey_edit)
 
         self._temp_spin = QSpinBox()
         self._temp_spin.setRange(0, 200)
         self._temp_spin.setSingleStep(5)
         self._temp_spin.setValue(int(settings.llm.temperature * 100))
         self._temp_spin.setSuffix(" %")
-        form.addRow("Temperature:", self._temp_spin)
+        conn_form.addRow("Temperature:", self._temp_spin)
 
-        hint = QLabel("⚠️ 云端 provider 启用后, 消息内容将离开本机 (会自动 PII 脱敏)")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: #E67E22; padding: 8px;")
-        form.addRow(hint)
+        layout.addWidget(conn_box)
 
+        # ---- 隐私警告 (动态) ----
+        self._cloud_warning = QLabel()
+        self._cloud_warning.setWordWrap(True)
+        self._cloud_warning.setStyleSheet(f"color: {_current_accent_warning()}; padding: 8px;")
+        layout.addWidget(self._cloud_warning)
+
+        layout.addStretch()
         return tab
+
+    def _on_llm_provider_changed(self, provider: str) -> None:
+        """provider 切换时, 动态更新模型列表 + 引导 + 警告。"""
+        from silo.core.config import LLMProvider
+        from silo.llm.models import (
+            format_ollama_pull_cmd,
+            is_ollama_running,
+            list_ollama_models,
+            recommend_models,
+        )
+
+        # 清空模型下拉
+        self._model_combo.clear()
+
+        # 添加推荐模型
+        recommended = recommend_models(provider)
+        for m in recommended:
+            label = f"{m.name} ({m.params}, {m.ram_gb}GB) — {m.desc}"
+            self._model_combo.addItem(label, m.id)
+
+        # 本地 ollama: 检测已装模型 + 拉模型引导
+        if provider == "ollama":
+            host = self._host_edit.text().strip() or "http://localhost:11434"
+            if is_ollama_running(host):
+                installed = list_ollama_models(host)
+                if installed:
+                    self._installed_label.setText(f"✓ 已装模型: {', '.join(installed[:5])}")
+                    # 把已装但不在推荐里的也加入下拉
+                    recommended_ids = {m.id for m in recommended}
+                    for mid in installed:
+                        if mid not in recommended_ids:
+                            self._model_combo.addItem(f"📦 {mid} (已安装)", mid)
+                else:
+                    self._installed_label.setText("Ollama 运行中但无已装模型")
+            else:
+                self._installed_label.setText("⚠ Ollama 未运行 (https://ollama.com/download)")
+
+            # 拉模型引导
+            if recommended:
+                best = recommended[0]
+                self._pull_hint.setText(
+                    "💡 拉取推荐模型 (终端运行):\n"
+                    f"   {format_ollama_pull_cmd(best.id)}\n"
+                    f"   (约 {best.ram_gb}GB 内存, 适合你的设备)"
+                )
+            self._pull_hint.show()
+        else:
+            self._pull_hint.hide()
+            self._installed_label.setText("")
+
+        # 云端警告
+        try:
+            is_cloud = LLMProvider(provider) not in (
+                LLMProvider.NONE,
+                LLMProvider.OLLAMA,
+                LLMProvider.LMSTUDIO,
+            )
+        except ValueError:
+            is_cloud = False
+        if is_cloud:
+            self._cloud_warning.setText(
+                "⚠️ 云端 provider 启用后, 消息内容将离开本机!\n"
+                "   (会自动 PII 脱敏手机号/身份证等, 但聊天内容仍会上传)\n"
+                "   在「隐私」标签页确认同意后生效。"
+            )
+        else:
+            self._cloud_warning.setText("🔒 本地推理, 数据全程不出本机")
+
+        # 默认选第一个推荐模型
+        if self._model_combo.count() > 0:
+            self._model_combo.setCurrentIndex(0)
+
+        # v4: 下载按钮仅 ollama 显示
+        self._pull_btn.setVisible(provider == "ollama")
+        self._pull_progress.hide()
+
+    def _on_pull_clicked(self) -> None:
+        """点击下载推荐模型: 后台线程跑 pull, QTimer 轮询进度更新 UI。"""
+        from PySide6.QtCore import QTimer
+
+        from silo.llm.models import pick_best_ollama_model
+        from silo.llm.ollama_pull import pull_model_async
+
+        host = self._host_edit.text().strip() or "http://localhost:11434"
+        best = pick_best_ollama_model(host)
+        if best is None:
+            QMessageBox.information(self, "无推荐", "无法确定推荐模型。")
+            return
+        model_id = best.id
+        self._pull_btn.setEnabled(False)
+        self._pull_btn.setText("⏳ 下载中...")
+        self._pull_progress.setText(f"正在下载 {best.name} ({best.params})...")
+        self._pull_progress.show()
+
+        # 共享状态 (下载线程写, QTimer 读)
+        state = {"completed": 0, "total": 0, "done": False, "ok": False}
+
+        def _on_progress(completed: int, total: int) -> None:
+            state["completed"] = completed
+            state["total"] = total
+
+        def _on_done(ok: bool, error: str) -> None:
+            state["done"] = True
+            state["ok"] = ok
+            state["error"] = error
+
+        pull_model_async(host, model_id, on_progress=_on_progress, on_done=_on_done)
+
+        def _poll() -> None:
+            if not state["done"]:
+                c, t = state["completed"], state["total"]
+                if t > 0:
+                    pct = c * 100 // t
+                    mb = c // 1_000_000
+                    total_mb = t // 1_000_000
+                    self._pull_progress.setText(f"下载中 {pct}% ({mb}/{total_mb} MB)")
+                return
+            # 完成
+            timer.stop()
+            self._pull_btn.setEnabled(True)
+            self._pull_btn.setText("⬇ 下载推荐模型")
+            if state["ok"]:
+                self._pull_progress.setText(f"✓ {model_id} 下载完成")
+                self._on_llm_provider_changed(self._provider_combo.currentText())  # 刷新已装列表
+            else:
+                self._pull_progress.setText(f"✗ 下载失败: {state.get('error', '未知错误')}")
+
+        timer = QTimer(self)
+        timer.timeout.connect(_poll)
+        timer.start(500)  # 每 0.5s 刷新进度
 
     def _build_datasources_tab(self, settings: SiloSettings) -> QWidget:
         """G6: 数据源页现在可增删 (原只读, 必须重启跑 init 或手编 TOML)。"""
@@ -160,12 +373,10 @@ class SettingsDialog(QDialog):
         gl = QVBoxLayout(group)
 
         # G6: 用 QListWidget 展示, 支持选中后删除
-        from PySide6.QtWidgets import QListWidget, QListWidgetItem
+        from PySide6.QtWidgets import QListWidget
 
         self._ds_list = QListWidget()
-        self._ds_entries: list[dict] = [
-            e.model_dump() for e in settings.datasources
-        ]
+        self._ds_entries: list[dict] = [e.model_dump() for e in settings.datasources]
         self._refresh_ds_list()
         gl.addWidget(self._ds_list)
 
@@ -190,7 +401,7 @@ class SettingsDialog(QDialog):
             "手动导入支持 .json/.csv/.txt (GBK/UTF-8 自动识别)。"
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #5DADE2; padding: 4px;")
+        hint.setStyleSheet(f"color: {_current_accent_info()}; padding: 4px;")
         layout.addWidget(hint)
         layout.addStretch()
         return tab
@@ -208,16 +419,12 @@ class SettingsDialog(QDialog):
     def _on_add_datasource(self, backend: str) -> None:
         """G6: 添加数据源。"""
         if backend == "wechat":
-            self._ds_entries.append(
-                {"backend": "wechat", "enabled": True, "display_name": "微信"}
-            )
+            self._ds_entries.append({"backend": "wechat", "enabled": True, "display_name": "微信"})
         else:
             # 手动: 弹文件选择器
             from PySide6.QtWidgets import QFileDialog
 
-            path, _ = QFileDialog.getExistingDirectory(
-                self, "选择导入文件所在目录"
-            ), None
+            path, _ = QFileDialog.getExistingDirectory(self, "选择导入文件所在目录"), None
             if path:
                 self._ds_entries.append(
                     {
@@ -255,15 +462,18 @@ class SettingsDialog(QDialog):
         self._comp_quit_with_wechat.setChecked(comp.quit_silo_when_wechat_exits)
         form.addRow(self._comp_quit_with_wechat)
 
+        self._comp_close_wechat = QCheckBox("退出 Silo 时同步关闭微信")
+        self._comp_close_wechat.setChecked(comp.close_wechat_with_silo)
+        self._comp_close_wechat.setToolTip("默认关闭, 避免误关正在使用的微信。")
+        form.addRow(self._comp_close_wechat)
+
         self._comp_wechat_exe = QLineEdit()
         self._comp_wechat_exe.setPlaceholderText("(留空自动发现)")
         form.addRow("微信路径:", self._comp_wechat_exe)
 
-        hint = QLabel(
-            "💡 联动让你的微信和 Silo 总是一起出现: 点开任意一个, 另一个自动跟上。"
-        )
+        hint = QLabel("💡 联动让你的微信和 Silo 总是一起出现: 点开任意一个, 另一个自动跟上。")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #5DADE2; padding: 8px;")
+        hint.setStyleSheet(f"color: {_current_accent_info()}; padding: 8px;")
         form.addRow(hint)
         return tab
 
@@ -306,9 +516,20 @@ class SettingsDialog(QDialog):
         self._lookback_spin.setValue(s.scheduler.initial_lookback_minutes)
 
         self._provider_combo.setCurrentText(s.llm.provider.value)
-        self._model_edit.setText(s.llm.model)
         self._host_edit.setText(s.llm.host)
         self._apikey_edit.setText(s.llm.api_key)
+        # 模型: 先触发 provider 联动填充, 再设当前值
+        self._on_llm_provider_changed(s.llm.provider.value)
+        # 尝试匹配已保存的 model 到下拉项的 userData
+        saved_model = s.llm.model
+        matched = False
+        for i in range(self._model_combo.count()):
+            if self._model_combo.itemData(i) == saved_model:
+                self._model_combo.setCurrentIndex(i)
+                matched = True
+                break
+        if not matched:
+            self._model_combo.setEditText(saved_model)
 
         self._cloud_confirm_check.setChecked(s.llm.cloud_confirmed)
         # F4: PII / 预算回填
@@ -321,6 +542,7 @@ class SettingsDialog(QDialog):
         self._comp_launch_wechat.setChecked(comp.launch_wechat_with_silo)
         self._comp_follow_wechat.setChecked(comp.launch_silo_with_wechat)
         self._comp_quit_with_wechat.setChecked(comp.quit_silo_when_wechat_exits)
+        self._comp_close_wechat.setChecked(comp.close_wechat_with_silo)
         self._comp_wechat_exe.setText(comp.wechat_exe_path)
 
         # F6: 免打扰时段回填
@@ -361,7 +583,10 @@ class SettingsDialog(QDialog):
             data["datasources"] = self._ds_entries
 
         data["llm"]["provider"] = LLMProvider(self._provider_combo.currentText())
-        data["llm"]["model"] = self._model_edit.text().strip()
+        # 模型: 优先取下拉的 userData (模型ID), 否则用文本
+        model_idx = self._model_combo.currentIndex()
+        model_id = self._model_combo.itemData(model_idx) if model_idx >= 0 else None
+        data["llm"]["model"] = model_id or self._model_combo.currentText().strip()
         data["llm"]["host"] = self._host_edit.text().strip()
         data["llm"]["api_key"] = self._apikey_edit.text().strip()
         data["llm"]["temperature"] = self._temp_spin.value() / 100.0
@@ -377,6 +602,7 @@ class SettingsDialog(QDialog):
         data["wechat_companion"]["quit_silo_when_wechat_exits"] = (
             self._comp_quit_with_wechat.isChecked()
         )
+        data["wechat_companion"]["close_wechat_with_silo"] = self._comp_close_wechat.isChecked()
         data["wechat_companion"]["wechat_exe_path"] = self._comp_wechat_exe.text().strip()
 
         return SiloSettings(**data)

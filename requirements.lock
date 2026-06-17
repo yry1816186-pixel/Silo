@@ -10,15 +10,14 @@ pydantic_core==2.46.4
 pydantic-settings==2.14.1
 zstandard==0.25.0
 pycryptodomex==3.23.0
+keyring==25.6.0
+psutil==7.2.2
+cryptography==48.0.0
 litellm==1.89.0
 PySide6==6.11.1
 PySide6_Addons==6.11.1
 PySide6_Essentials==6.11.1
 loguru==0.7.3
-
-# --- keyring (OS 密钥链, 可选但推荐) ---
-# 缺失时优雅降级到 config.toml 明文 (带告警)
-# keyring==25.6.0  # 取消注释安装
 
 # --- 间接依赖 (litellm 拉入, 锁定防漂移) ---
 aiohappyeyeballs==2.6.1

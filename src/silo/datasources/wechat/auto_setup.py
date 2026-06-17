@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import subprocess
@@ -74,7 +75,11 @@ def _find_weixin_exe() -> Path | None:
         for p in [
             Path("C:/Program Files/Tencent/Weixin/Weixin.exe"),
             Path("C:/Program Files (x86)/Tencent/Weixin/Weixin.exe"),
-            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Tencent" / "Weixin" / "Weixin.exe",
+            Path(os.environ.get("LOCALAPPDATA", ""))
+            / "Programs"
+            / "Tencent"
+            / "Weixin"
+            / "Weixin.exe",
         ]:
             if p.exists():
                 return p
@@ -131,21 +136,83 @@ def _wait_wechat_ready(timeout: int = 60) -> bool:
             elif time.time() - seen_since >= 8:
                 log.info("微信已就绪 (运行 %d 秒)", int(time.time() - seen_since))
                 return True
-        else:
-            if seen:
-                # 进程消失了 (可能崩溃或用户关闭)
-                log.warning("微信进程消失了, 可能需要扫码登录")
-                seen = False
+        elif seen:
+            # 进程消失了 (可能崩溃或用户关闭)
+            log.warning("微信进程消失了, 可能需要扫码登录")
+            seen = False
         time.sleep(1)
 
     return seen  # 超时但至少见过进程
 
 
-def _extract_key_from_memory(db_path: str) -> str | None:
+def _check_existing_valid_key(
+    db_dir: str,
+    verify_db: str,
+    *,
+    progress: Callable[[str], None] | None = None,
+) -> str | None:
+    """检查已有 key (config / keyring) 是否对当前 db 仍有效。
+
+    微信 4.x 的 master key 在重新登录后不变, 所以之前提取的 key 通常长期有效。
+    如果有效, 直接复用, 跳过重新提取 (避免 wx_key.dll Hook 超时)。
+
+    Args:
+        db_dir: db_storage 目录。
+        verify_db: 用于 HMAC 验证的 db 文件路径。
+        progress: 进度回调。
+
+    Returns:
+        有效的 64hex key, 或 None (无已有 key / 已失效)。
+    """
+    # 1. 从 config 读
+    from silo.core.config import load_settings
+
+    settings = load_settings()
+    existing = ""
+    for entry in settings.datasources:
+        if entry.backend == "wechat":
+            existing = getattr(entry, "passphrase_hex", "") or ""
+            break
+
+    # 2. 从 keyring 读 (config 没有时)
+    if not existing:
+        try:
+            from silo.platform.secret_store import load_wechat_passphrase
+
+            existing = load_wechat_passphrase(str(db_dir)) or ""
+        except Exception:
+            log.debug("keyring 读取失败", exc_info=True)
+
+    if not existing:
+        return None
+
+    # 3. HMAC 验证
+    try:
+        from silo.datasources.wechat.key_provider import (
+            parse_passphrase,
+            verify_passphrase_against_dbs,
+        )
+
+        result, _ = verify_passphrase_against_dbs(parse_passphrase(existing), db_dir)
+        if result.verified > 0:
+            log.info("已有 key 仍有效 (%d/%d db 通过), 复用", result.verified, result.total)
+            return existing
+        log.info("已有 key 已失效 (%d/%d), 需重新提取", result.verified, result.total)
+    except Exception:
+        log.debug("已有 key 验证异常", exc_info=True)
+
+    return None
+
+
+def _extract_key_from_memory(
+    db_path: str, *, progress: Callable[[str], None] | None = None
+) -> str | None:
     """从微信进程内存提取 master key (调用包内 key_extractor)。
 
-    微信 4.x 的 key 提取: 扫描进程内存找 32 字节高熵序列,
-    用 key_provider 的 HMAC 验证。
+    微信 4.x 的 key 提取优先级:
+        1. wx_key.dll (DLL 注入 Hook, 推荐) — 首次运行自动下载
+        2. wechat-dump-rs (Rust 暴力扫描, 兜底)
+        3. 纯 Python 内存扫描 (最后兜底)
 
     修复 v2 关键 bug:
     - 原 ``from scripts.extract_wechat_key import ...`` 在打包/安装时无法解析
@@ -153,10 +220,25 @@ def _extract_key_from_memory(db_path: str) -> str | None:
     - 原 ``collect_db_salts([db_path])`` 传入 list 包裹的文件路径,
       而 ``collect_db_salts`` 期望目录 → 静默失败。现已兼容文件入参。
     """
+    # 首次运行: 确保 wx_key.dll 可用 (DLL Hook 方式, 最快最准)
+    try:
+        from silo.datasources.wechat.wxkey_backend import (
+            download_wxkey,
+            is_wxkey_available,
+        )
+
+        if not is_wxkey_available():
+            if progress:
+                with contextlib.suppress(Exception):
+                    progress("首次运行: 正在下载 wx_key.dll (密钥提取工具)...")
+            download_wxkey(progress=progress)
+    except Exception:
+        log.debug("wx_key.dll 自动下载失败, 降级到其它提取方法", exc_info=True)
+
     try:
         from silo.datasources.wechat.key_extractor import extract_key
 
-        return extract_key(db_path)
+        return extract_key(db_path, progress=progress)
     except Exception:
         log.exception("key 提取异常")
         return None
@@ -187,13 +269,12 @@ def auto_setup_wechat(
     Returns:
         :class:`SetupResult`
     """
+
     def _log(msg: str) -> None:
         log.info(msg)
         if progress:
-            try:
+            with contextlib.suppress(Exception):
                 progress(msg)
-            except Exception:
-                pass
 
     result = SetupResult()
     start = time.time()
@@ -274,15 +355,25 @@ def auto_setup_wechat(
     _log("✓ 微信已就绪")
 
     # Step 3: 提取 master key
-    _log("🔑 正在从微信进程内存提取密钥 (首次约需 10-30 秒)...")
-    key_hex = _extract_key_from_memory(verify_db)
-    if not key_hex:
-        result.error = (
-            "密钥提取失败。可能需要管理员权限, 或微信版本不兼容。"
-            "可尝试: 右键 Silo → 以管理员身份运行。"
-        )
-        result.elapsed_seconds = time.time() - start
-        return result
+    # 优化: 先检查已有 key (config / keyring) 是否仍有效, 有效就跳过提取
+    # (wx_key.dll 的 Hook 是被动的 — 只有微信再次调用 setCipherKey 时才能捕获,
+    #  已登录很久的微信不会再触发, 所以重复提取必然超时失败)
+    key_hex = _check_existing_valid_key(db_dir, verify_db, progress=_log)
+    if key_hex:
+        _log(f"✓ 已有密钥仍有效, 跳过提取: {key_hex[:16]}...")
+    else:
+        _log("🔑 已有密钥无效或不存在, 重新提取 (优先 wx_key.dll Hook)...")
+        key_hex = _extract_key_from_memory(verify_db, progress=_log)
+        if not key_hex:
+            result.error = (
+                "密钥提取失败。可能原因:\n"
+                "  1. 需要管理员权限 (wx_key.dll 注入需要 PROCESS_ALL_ACCESS)\n"
+                "  2. 微信未在窗口里点开聊天触发 db 读取 (wx_key.dll Hook 是被动的)\n"
+                "  3. 微信版本不兼容\n"
+                "提示: 如果之前 setup 成功过, 密钥已保存, 直接运行 `silo` 即可。"
+            )
+            result.elapsed_seconds = time.time() - start
+            return result
 
     result.key_hex = key_hex
     result.steps_completed.append("提取密钥")
@@ -297,7 +388,8 @@ def auto_setup_wechat(
         else:
             _log("⚠ keyring 不可用, 密钥将存入 config.toml")
     except Exception:
-        _log("⚠ 密钥存储异常 (非致命)", exc_info=True)
+        log.debug("密钥存储异常 (非致命)", exc_info=True)
+        _log("⚠ 密钥存储异常 (非致命)")
 
     result.ok = True
     result.elapsed_seconds = time.time() - start

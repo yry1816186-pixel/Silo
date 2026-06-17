@@ -15,6 +15,9 @@
 3. **微信退出 → Silo 同步退出** (可选, ``quit_silo_when_wechat_exits``):
    后台线程监控 Weixin.exe, 消失则请求 Silo 退出。
 
+4. **Silo 退出 → 微信同步退出** (可选, ``close_wechat_with_silo``):
+   默认关闭。用户明确打开后, Silo 退出时才会尝试关闭微信。
+
 设计原则:
 - 所有操作非阻塞 (拉起微信在后台线程, 不卡 Silo 启动)
 - 失败不致命 (微信拉不起 / 监控失败只记日志, 不影响 Silo 主功能)
@@ -23,14 +26,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, TypedDict
 
 from silo.core.config import WeChatCompanionConfig
 
@@ -39,6 +44,80 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # 微信进程检测 (复用 discovery 的实现, 但本模块避免重依赖)
 # ---------------------------------------------------------------------------
+
+# 微信进程名集合 (4.x Weixin / 3.x WeChat)。模块级常量, 避免每次重建。
+_WECHAT_PROC_NAMES = frozenset({"weixin.exe", "wechat.exe"})
+
+# 进程检测结果的短缓存: 避免高频轮询 (UI 每 10s + scheduler refresh) 时
+# 反复枚举进程。微信进程的启停是秒级事件, 2 秒缓存完全够用。
+_PROC_CACHE_TTL = 2.0
+
+
+class _ProcCache(TypedDict):
+    ts: float
+    value: bool
+
+
+_proc_cache: _ProcCache = {"ts": 0.0, "value": False}
+# v4: 保护 _proc_cache 的跨线程读写 (UI 定时器 + scheduler + OfflineProbe 并发)
+_proc_cache_lock = threading.Lock()
+
+
+def is_wechat_running_fast() -> bool:
+    """快速检测微信是否在运行 (psutil, 单次 < 1ms, 不起子进程)。
+
+    相比 :func:`is_wechat_running` (调 tasklist 子进程, 可能阻塞数百 ms~3s),
+    本函数用 psutil 的进程名迭代, 适合在 **UI 主线程 / 高频轮询** 中调用,
+    不会造成界面卡顿。带 2 秒结果缓存进一步降低开销。
+
+    非 Windows 或 psutil 不可用时, 回退到 :func:`is_wechat_running`。
+    """
+    import time as _t
+
+    now = _t.monotonic()
+    # v4: 加锁避免多线程并发读写 _proc_cache 导致脏读
+    with _proc_cache_lock:
+        cached = _proc_cache["ts"]
+        if cached and (now - cached) < _PROC_CACHE_TTL:
+            return _proc_cache["value"]
+
+    running = _detect_wechat_psutil()
+    if running is None:
+        # psutil 不可用 / 非 win32 → 回退到 tasklist 版本 (慢, 但准确)
+        running = is_wechat_running()
+
+    with _proc_cache_lock:
+        _proc_cache["ts"] = now
+        _proc_cache["value"] = running
+    return running
+
+
+def _detect_wechat_psutil() -> bool | None:
+    """用 psutil 检测微信进程。返回 None 表示 psutil 不可用 (需回退)。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        import psutil
+    except ImportError:
+        return None
+    try:
+        return any(name in _WECHAT_PROC_NAMES for name in _iter_proc_names(psutil))
+    except Exception:
+        return None
+
+
+def _iter_proc_names(psutil_mod: Any) -> Iterator[str]:
+    """迭代当前所有进程名 (psutil, 带异常容忍)。"""
+    try:
+        for p in psutil_mod.process_iter(attrs=["name"]):
+            try:
+                n = p.info.get("name")
+            except (psutil_mod.NoSuchProcess, psutil_mod.AccessDenied):
+                continue
+            if n:
+                yield n.lower()
+    except Exception:
+        return
 
 
 def is_wechat_running() -> bool:
@@ -137,9 +216,63 @@ def start_wechat(exe_path: Path | None = None) -> bool:
         subprocess.Popen([str(exe_path)], creationflags=flags, close_fds=True)
         log.info("已启动微信: %s", exe_path)
         return True
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         log.error("启动微信失败: %s", e)
         return False
+
+
+def close_wechat(*, timeout: float = 5.0) -> bool:
+    """关闭微信进程 (优雅退出 + 强制兜底)。
+
+    仅在 ``close_wechat_with_silo`` 开启时由 Silo 退出流程调用。
+
+    流程:
+        1. 先尝试优雅退出 (taskkill 无 /F, 发 WM_CLOSE)
+        2. 等 timeout 秒
+        3. 仍在运行则强制终止 (taskkill /F /T)
+
+    Args:
+        timeout: 优雅退出后等待微信消失的秒数。
+
+    Returns:
+        True 微信已关闭 (或本来没运行); False 强制终止后仍存活。
+    """
+    if sys.platform != "win32":
+        return True
+    if not is_wechat_running():
+        log.info("微信未运行, 无需关闭")
+        return True
+
+    log.info("正在关闭微信 (优雅退出)...")
+    for proc_name in ("Weixin.exe", "WeChat.exe"):
+        with contextlib.suppress(Exception):
+            subprocess.run(
+                ["taskkill", "/IM", proc_name],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not is_wechat_running():
+            log.info("微信已优雅退出")
+            return True
+        time.sleep(0.3)
+
+    log.warning("微信未响应优雅退出, 强制终止...")
+    for proc_name in ("Weixin.exe", "WeChat.exe"):
+        with contextlib.suppress(Exception):
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/IM", proc_name],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+    time.sleep(0.5)
+    ok = not is_wechat_running()
+    log.info("微信已强制终止" if ok else "微信强制终止后仍存活")
+    return ok
 
 
 def ensure_wechat_running(
@@ -162,10 +295,8 @@ def ensure_wechat_running(
     def _log(msg: str) -> None:
         log.info(msg)
         if progress:
-            try:
+            with contextlib.suppress(Exception):
                 progress(msg)
-            except Exception:  # noqa: BLE001
-                pass
 
     if is_wechat_running():
         _log("✓ 微信已在运行")
@@ -240,11 +371,13 @@ class _MonitorState:
     """监控线程状态。"""
 
     thread: threading.Thread | None = None
-    stop_event: threading.Event = threading.Event()
+    stop_event: threading.Event = field(default_factory=threading.Event)
     running: bool = False
 
 
 _monitor = _MonitorState()
+# v4: 保护 _monitor 的 start/stop 状态原子性
+_monitor_lock = threading.Lock()
 
 
 def start_wechat_exit_monitor(
@@ -268,8 +401,10 @@ def start_wechat_exit_monitor(
     """
     if sys.platform != "win32":
         return False
-    if _monitor.running:
-        return True
+    # v4: 加锁保证 running/thread 状态原子更新 (避免并发 start/stop 数据竞争)
+    with _monitor_lock:
+        if _monitor.running:
+            return True
 
     def _default_exit() -> None:
         log.info("检测到微信退出, 请求 Silo 同步退出")
@@ -277,7 +412,7 @@ def start_wechat_exit_monitor(
             from silo.platform.single_instance import send_command
 
             send_command("QUIT")
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.debug("IPC QUIT 失败, 进程将自然结束", exc_info=True)
 
     callback = on_wechat_exit or _default_exit
@@ -286,7 +421,8 @@ def start_wechat_exit_monitor(
         # 先等微信出现 (避免 Silo 启动早于微信时立即触发)
         seen = False
         while not _monitor.stop_event.is_set():
-            running = is_wechat_running()
+            # 用 fast 版本 (psutil + 缓存), daemon 线程也不该无谓起子进程
+            running = is_wechat_running_fast()
             if running:
                 seen = True
             elif seen:
@@ -294,29 +430,32 @@ def start_wechat_exit_monitor(
                 log.info("微信进程已退出")
                 try:
                     callback()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     log.exception("wechat_exit 回调异常")
                 return
             _monitor.stop_event.wait(timeout=poll_interval)
 
     _monitor.stop_event.clear()
-    _monitor.thread = threading.Thread(
-        target=_loop, name="silo-wechat-monitor", daemon=True
-    )
-    _monitor.thread.start()
-    _monitor.running = True
+    _monitor.thread = threading.Thread(target=_loop, name="silo-wechat-monitor", daemon=True)
+    with _monitor_lock:
+        _monitor.thread.start()
+        _monitor.running = True
     log.info("微信退出监控已启动 (轮询间隔 %ds)", poll_interval)
     return True
 
 
 def stop_wechat_exit_monitor() -> None:
     """停止微信退出监控。"""
-    if not _monitor.running:
-        return
-    _monitor.stop_event.set()
-    if _monitor.thread and _monitor.thread.is_alive():
-        _monitor.thread.join(timeout=5)
-    _monitor.running = False
+    # v4: 加锁避免与 start 的并发竞争
+    with _monitor_lock:
+        if not _monitor.running:
+            return
+        _monitor.stop_event.set()
+        thread = _monitor.thread
+        _monitor.running = False
+    # join 在锁外执行 (避免长时间持锁)
+    if thread and thread.is_alive():
+        thread.join(timeout=5)
     log.info("微信退出监控已停止")
 
 
@@ -329,6 +468,7 @@ def apply_companion_config(
     config: WeChatCompanionConfig,
     *,
     progress: Callable[[str], None] | None = None,
+    launch: bool = True,
 ) -> None:
     """根据配置装配全部联动行为 (Silo 启动时调用)。
 
@@ -338,17 +478,23 @@ def apply_companion_config(
     注意: ``launch_silo_with_wechat`` 是"安装时"行为, 不在此处运行,
     由设置对话框 / CLI ``silo companion install`` 调用
     :func:`install_silo_follows_wechat`。
+
+    Args:
+        launch: 是否执行拉起微信动作。Silo 启动流程已把拉起前置到
+            ``_ensure_wechat_for_refresh`` (非阻塞), 此处传 ``False``
+            可避免重复拉起 + 重复的就绪等待 (那个最多 15s 的 while 循环
+            会阻塞主流程, 是启动卡顿的来源)。
     """
-    if config.launch_wechat_with_silo:
+    if launch and config.launch_wechat_with_silo:
         try:
             ensure_wechat_running(config, progress=progress)
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.exception("Silo→微信 联动启动异常 (非致命)")
 
     if config.quit_silo_when_wechat_exits:
         try:
             start_wechat_exit_monitor()
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.exception("微信退出监控启动异常 (非致命)")
 
 

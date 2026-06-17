@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import urllib.request
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -87,12 +89,11 @@ def test_cloud_no_api_key_not_available() -> None:
     assert p.is_available() is False
 
 
-@pytest.mark.llm
+@pytest.mark.unit
 def test_chat_success() -> None:
     """成功的 chat 调用返回 ChatResponse。
 
-    标 llm: 需要 mock litellm.completion, 而 import litellm 会触发网络探测
-    (model_prices 拉取), 在无网环境会 PendingDeprecationWarning → error。
+    该测试 mock 项目内的 LiteLLM 调用入口, 不导入真实 litellm。
     """
     cfg = LLMConfig(provider=LLMProvider.DEEPSEEK, api_key="sk-test", cloud_confirmed=True)
     p = LiteLLMProvider(cfg)
@@ -104,7 +105,7 @@ def test_chat_success() -> None:
     mock_response.model = "deepseek-chat"
     mock_response.usage = MagicMock(prompt_tokens=10, completion_tokens=5)
 
-    with patch("litellm.completion", return_value=mock_response):
+    with patch("silo.llm.provider._litellm_completion", return_value=mock_response):
         resp = p.chat([ChatMessage(role="user", content="hi")])
 
     assert isinstance(resp, ChatResponse)
@@ -113,19 +114,77 @@ def test_chat_success() -> None:
     assert resp.usage["prompt_tokens"] == 10
 
 
-@pytest.mark.llm
+@pytest.mark.unit
 def test_chat_litellm_failure() -> None:
     """LiteLLM 调用失败抛 LLMError (R2: 错误分类后, network error 归为 ProviderUnavailableError)。
 
-    标 llm: import litellm 触发网络探测, 无网环境不稳定。
+    该测试 mock 项目内的 LiteLLM 调用入口, 不导入真实 litellm。
     """
     cfg = LLMConfig(provider=LLMProvider.DEEPSEEK, api_key="sk-test", cloud_confirmed=True)
     p = LiteLLMProvider(cfg)
 
-    with patch("litellm.completion", side_effect=Exception("network error")):
+    with patch("silo.llm.provider._litellm_completion", side_effect=Exception("network error")):
         # R2: provider 现在用 classify_exception, "network error" 归为 ProviderUnavailableError
         with pytest.raises(LLMError):
             p.chat([ChatMessage(role="user", content="hi")])
+
+
+@pytest.mark.unit
+def test_ollama_chat_direct_success() -> None:
+    """Ollama 本地 provider 直连原生 API, 不导入 LiteLLM。"""
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA, model="qwen-test")
+    p = LiteLLMProvider(cfg)
+
+    mock_response = MagicMock()
+    mock_response.__enter__.return_value = mock_response
+    mock_response.read.return_value = json.dumps(
+        {
+            "model": "qwen-test",
+            "message": {"role": "assistant", "content": "ok"},
+            "prompt_eval_count": 3,
+            "eval_count": 2,
+        }
+    ).encode("utf-8")
+
+    with (
+        patch("silo.llm.provider._ping_local_host", return_value=True),
+        patch("urllib.request.urlopen", return_value=mock_response),
+        patch("silo.llm.provider._litellm_completion") as completion,
+    ):
+        resp = p.chat([ChatMessage(role="user", content="hi")])
+
+    assert resp.content == "ok"
+    assert resp.model == "qwen-test"
+    assert resp.usage == {"prompt_tokens": 3, "completion_tokens": 2}
+    completion.assert_not_called()
+
+
+@pytest.mark.llm
+def test_ollama_live_chat_smoke() -> None:
+    """真实 Ollama 冒烟测试: 仅在 ``--run-llm`` 且本地服务可用时运行。"""
+    host = "http://localhost:11434"
+    try:
+        with urllib.request.urlopen(f"{host}/api/tags", timeout=2) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        pytest.skip(f"Ollama 不可达: {e}")
+
+    models = data.get("models") if isinstance(data, dict) else []
+    if not models:
+        pytest.skip("Ollama 未安装模型")
+    model = str(models[0].get("name") or "")
+    if not model:
+        pytest.skip("Ollama 模型名为空")
+
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA, model=model, host=host)
+    p = LiteLLMProvider(cfg)
+    resp = p.chat(
+        [ChatMessage(role="user", content="只回复两个字: 可用")],
+        temperature=0.0,
+        max_tokens=8,
+        timeout=60,
+    )
+    assert resp.content.strip()
 
 
 @pytest.mark.unit

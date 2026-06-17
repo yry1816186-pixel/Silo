@@ -12,6 +12,7 @@
     # 或
     python -m silo.datasources.wechat.key_extractor <db_path>
 """
+
 from __future__ import annotations
 
 import sys

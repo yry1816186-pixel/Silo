@@ -21,4 +21,4 @@ assignees: []
 ---
 
 💡 一般使用问题也欢迎到
-[Discussions](https://github.com/silo-assistant/silo/discussions) 提问,那里更适合长讨论。
+[Discussions](https://github.com/yry1816186-pixel/Silo/discussions) 提问,那里更适合长讨论。

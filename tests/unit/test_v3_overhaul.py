@@ -21,7 +21,6 @@ from silo.core.config import (
     WeChatCompanionConfig,
 )
 
-
 # ---------------------------------------------------------------------------
 # F1: collect_db_salts 兼容文件入参
 # ---------------------------------------------------------------------------
@@ -39,7 +38,7 @@ def test_collect_db_salts_accepts_file_path(tmp_path: Path) -> None:
 
     # 传文件路径 (v2 的 bug 调用方式: 会导致空列表)
     salts = collect_db_salts(db_file)
-    assert len(sals := salts) == 1
+    assert len(salts) == 1
     assert salts[0].salt_hex == page1[:16].hex()
 
 
@@ -75,14 +74,12 @@ def test_auto_setup_uses_package_module(monkeypatch: pytest.MonkeyPatch) -> None
 
     called: dict[str, object] = {}
 
-    def fake_extract(db_path, **kw):  # noqa: ANN001
+    def fake_extract(db_path, **kw):
         called["db_path"] = db_path
         called["kw"] = kw
         return "deadbeef" * 8
 
-    monkeypatch.setattr(
-        "silo.datasources.wechat.key_extractor.extract_key", fake_extract
-    )
+    monkeypatch.setattr("silo.datasources.wechat.key_extractor.extract_key", fake_extract)
     result = auto_setup._extract_key_from_memory("/fake/contact.db")
     assert result == "deadbeef" * 8
     assert called["db_path"] == "/fake/contact.db"
@@ -100,6 +97,7 @@ def test_companion_config_defaults() -> None:
     assert cfg.launch_wechat_with_silo is True
     assert cfg.launch_silo_with_wechat is False
     assert cfg.quit_silo_when_wechat_exits is False
+    assert cfg.close_wechat_with_silo is False
     assert cfg.wechat_ready_timeout_seconds == 60
 
 
@@ -139,7 +137,7 @@ def test_cli_has_setup_and_companion_dispatch() -> None:
     # build_parser 不抛
     parser = cli.build_parser()
     # 确认 setup / companion 子命令存在
-    actions = [a for a in parser._actions if hasattr(a, "choices") and a.choices]  # noqa: SLF001
+    actions = [a for a in parser._actions if hasattr(a, "choices") and a.choices]
     sub_choice = None
     for a in actions:
         if "setup" in (a.choices or {}):
@@ -182,8 +180,8 @@ def test_create_gateway_reads_pii_and_budget_from_config() -> None:
     )
     gw = create_gateway(cfg)
     assert gw.gateway_config.enable_pii_redaction is False
-    assert gw.budget._state.daily_limit_tokens == 123_456  # noqa: SLF001
-    assert gw.budget._state.daily_limit_cost_yuan == 3.5  # noqa: SLF001
+    assert gw.budget._state.daily_limit_tokens == 123_456
+    assert gw.budget._state.daily_limit_cost_yuan == 3.5
 
 
 # ---------------------------------------------------------------------------
@@ -197,7 +195,7 @@ def test_quiet_hours_no_spec() -> None:
     from silo.core.reminder import ReminderConfig, ReminderService
 
     svc = ReminderService(repo=object(), config=ReminderConfig(quiet_hours=""))  # type: ignore[arg-type]
-    assert svc._in_quiet_hours() is False  # noqa: SLF001
+    assert svc._in_quiet_hours() is False
 
 
 @pytest.mark.unit
@@ -214,7 +212,7 @@ def test_quiet_hours_parsing() -> None:
         svc = _svc(spec)
         # 直接调用内部判断, 注入伪造的 time 对象
         t = _dt.time(hour, minute)
-        return svc._in_range_with_time(spec, t)  # noqa: SLF001
+        return svc._in_range_with_time(spec, t)
 
     # 跨午夜: 23:00-07:00, 凌晨2点在内
     assert _in_range("23:00-07:00", 2)
@@ -229,7 +227,7 @@ def test_quiet_hours_parsing() -> None:
 
     # 非法格式
     svc3 = _svc("abc")
-    assert svc3._in_quiet_hours() is False  # noqa: SLF001
+    assert svc3._in_quiet_hours() is False
 
 
 @pytest.mark.unit

@@ -192,8 +192,15 @@ def _scan_accounts(data_root: Path, version: WeChatVersion) -> list[WeChatAccoun
             wxid = wxid_dir.name
             # 跳过非账号目录 (如 All Users, Applet, Documents, all_users, Backup, Finderlive 等)
             if wxid.lower() in {
-                "all users", "applet", "documents", "help", "remote",
-                "backupfiles", "backup", "finderlive", "all_users",
+                "all users",
+                "applet",
+                "documents",
+                "help",
+                "remote",
+                "backupfiles",
+                "backup",
+                "finderlive",
+                "all_users",
             }:
                 continue
             db_storage = wxid_dir / db_subdir
@@ -329,7 +336,9 @@ def _discover_linux(result: WeChatInstallation) -> None:
 
 def suggest_db_dir() -> Path | None:
     """便捷封装: 返回最可能活跃账号的 db_storage 目录 (None=未发现)。"""
-    inst = discover()
+    live = sys.modules.get(__name__)
+    current_discover = getattr(live, "discover", discover) if live is not None else discover
+    inst = current_discover()
     primary = inst.primary_account
     return primary.db_storage_dir if primary else None
 

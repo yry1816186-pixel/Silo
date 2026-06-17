@@ -45,10 +45,11 @@ def test_next_theme_cycle() -> None:
 
 @pytest.mark.unit
 def test_all_themes() -> None:
-    """all_themes 返回全部 3 套。"""
+    """all_themes 返回全部已注册主题 (含 system, 共 4 套)。"""
     themes = all_themes()
-    assert len(themes) == 3
+    assert len(themes) == 4
     assert ThemeName.MIDNIGHT in themes
+    assert ThemeName.SYSTEM in themes
 
 
 @pytest.mark.unit
@@ -87,3 +88,92 @@ def test_palette_has_semantic_colors() -> None:
     assert p.green.startswith("#")
     assert p.pink.startswith("#")
     assert 0.0 <= p.opacity <= 1.0
+
+
+# ---- v4.0.0: LIGHT_WARM / DensityMode / MotionTokens ----
+
+
+@pytest.mark.unit
+def test_light_warm_is_default_light() -> None:
+    """LIGHT 默认指向 Notion 温暖中性 (LIGHT_WARM)。"""
+    from silo.ui.themes.manager import LIGHT, LIGHT_COOL, LIGHT_WARM
+
+    assert LIGHT is LIGHT_WARM
+    assert LIGHT.bg == "#FBFAF7"
+    assert LIGHT.accent == "#2383E2"
+    # 冷调浅色保留为独立别名
+    assert LIGHT_COOL.bg == "#f6f7fa"
+    assert LIGHT_COOL is not LIGHT_WARM
+
+
+@pytest.mark.unit
+def test_all_palettes_have_v4_semantic_fields() -> None:
+    """v4 语义别名 / 优先级 / 骨架屏色在所有主题都已填充 (非空)。"""
+    from silo.ui.themes.manager import DARK, LIGHT, LIGHT_COOL, MIDNIGHT
+
+    for p in (MIDNIGHT, DARK, LIGHT, LIGHT_COOL):
+        assert p.accent_info, f"{p} 缺 accent_info"
+        assert p.accent_warning, f"{p} 缺 accent_warning"
+        assert p.priority_high, f"{p} 缺 priority_high"
+        assert p.priority_med, f"{p} 缺 priority_med"
+        assert p.priority_low, f"{p} 缺 priority_low"
+        assert p.skeleton_base, f"{p} 缺 skeleton_base"
+        assert p.skeleton_shimmer, f"{p} 缺 skeleton_shimmer"
+
+
+@pytest.mark.unit
+def test_motion_tokens() -> None:
+    """MotionTokens 提供合理的动效时长。"""
+    from silo.ui.themes.manager import MOTION
+
+    assert MOTION.dur_fast < MOTION.dur_base < MOTION.dur_slow
+    assert MOTION.dur_instant <= MOTION.dur_fast
+    assert MOTION.dur_skeleton >= 800  # shimmer 周期至少 0.8s
+    assert MOTION.ease_out  # 缓动名非空
+
+
+@pytest.mark.unit
+def test_tokens_for_density_compact() -> None:
+    """compact 密度: 间距 / 高度 / 字号 缩小, comfortable 原样返回。"""
+    from silo.ui.themes.manager import TOKENS, DensityMode, tokens_for_density
+
+    comfy = tokens_for_density(DensityMode.COMFORTABLE)
+    assert comfy is TOKENS  # comfortable 原样
+
+    compact = tokens_for_density(DensityMode.COMPACT)
+    assert compact is not TOKENS
+    assert compact.sp_4 < TOKENS.sp_4
+    assert compact.h_md < TOKENS.h_md
+    assert compact.fs_base < TOKENS.fs_base
+    # 圆角与截断保留
+    assert compact.r_md == TOKENS.r_md
+    assert compact.truncate_name == TOKENS.truncate_name
+    # 非法值回退 comfortable
+    assert tokens_for_density("nonsense") is TOKENS
+
+
+@pytest.mark.unit
+def test_qss_includes_v4_rules() -> None:
+    """v4 QSS 包含骨架屏 / 命令面板 / 焦点环规则。"""
+    from silo.ui.themes.manager import generate_qss
+
+    qss = generate_qss(MIDNIGHT)
+    assert "#Skeleton" in qss
+    assert "#commandPalette" in qss
+    assert "#errorBanner" in qss
+    assert "outline:" in qss  # 焦点环
+
+
+@pytest.mark.unit
+def test_skeleton_colors_contrast() -> None:
+    """骨架屏 shimmer 比 base 亮 (保证可见动效)。"""
+    from silo.ui.themes.manager import LIGHT_WARM, MIDNIGHT
+
+    def lum(hex_color: str) -> int:
+        h = hex_color.lstrip("#")
+        return int(h[0:2], 16) + int(h[2:4], 16) + int(h[4:6], 16)
+
+    # 浅色主题: shimmer (白) 应比 base 亮
+    assert lum(LIGHT_WARM.skeleton_shimmer) >= lum(LIGHT_WARM.skeleton_base)
+    # 深色主题: shimmer 应比 base 亮
+    assert lum(MIDNIGHT.skeleton_shimmer) >= lum(MIDNIGHT.skeleton_base)

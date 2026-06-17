@@ -15,14 +15,50 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
+from types import ModuleType
+from typing import cast
 
 # 应用名 (用作目录名)
 APP_NAME = "silo"
 
 # 单实例 IPC 端口 (默认; 可被配置覆盖)
 DEFAULT_SINGLE_INSTANCE_PORT = 53170
+
+
+def _live_module() -> ModuleType | None:
+    """Return the currently imported paths module.
+
+    Some tests deliberately remove and re-import ``silo.platform`` modules to
+    validate layering. Directly imported old function objects can survive that
+    cycle; delegating through ``sys.modules`` keeps all callers on one live path
+    configuration instead of accidentally writing to different databases.
+    """
+    return sys.modules.get(__name__)
+
+
+def _live_path(function_name: str) -> Path | None:
+    """Delegate to the currently imported module when this is a stale function."""
+    live = _live_module()
+    if live is None or live.__dict__ is globals():
+        return None
+    fn = getattr(live, function_name)
+    if not callable(fn):
+        return None
+    return cast("Callable[[], Path]", fn)()
+
+
+def _reset_live_path_cache() -> bool:
+    """Reset cache on the live module when this is a stale function."""
+    live = _live_module()
+    if live is None or live.__dict__ is globals():
+        return False
+    fn = live.__dict__.get("reset_path_cache")
+    if callable(fn):
+        cast("Callable[[], None]", fn)()
+    return True
 
 
 def _is_dev_mode() -> bool:
@@ -56,6 +92,9 @@ def app_data_dir() -> Path:
     Returns:
         应用数据目录 Path。
     """
+    delegated = _live_path("app_data_dir")
+    if delegated is not None:
+        return delegated
     d = _project_root() / "_dev_data" if _is_dev_mode() else _os_app_data_dir()
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -83,6 +122,9 @@ def _os_app_data_dir() -> Path:
 
 def cache_dir() -> Path:
     """解密产物 / 临时缓存目录。会被一键清除。"""
+    delegated = _live_path("cache_dir")
+    if delegated is not None:
+        return delegated
     d = app_data_dir() / "cache"
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -90,6 +132,9 @@ def cache_dir() -> Path:
 
 def logs_dir() -> Path:
     """日志目录。"""
+    delegated = _live_path("logs_dir")
+    if delegated is not None:
+        return delegated
     d = app_data_dir() / "logs"
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -100,6 +145,9 @@ def secrets_dir() -> Path:
 
     Windows 下调用 ``icacls`` 锁定; Linux/macOS 用 ``chmod 700``。
     """
+    delegated = _live_path("secrets_dir")
+    if delegated is not None:
+        return delegated
     d = app_data_dir() / "secrets"
     d.mkdir(parents=True, exist_ok=True)
     _restrict_permissions(d)
@@ -108,11 +156,17 @@ def secrets_dir() -> Path:
 
 def config_path() -> Path:
     """主配置文件路径。"""
+    delegated = _live_path("config_path")
+    if delegated is not None:
+        return delegated
     return app_data_dir() / "config.toml"
 
 
 def db_path() -> Path:
     """应用主数据库路径。"""
+    delegated = _live_path("db_path")
+    if delegated is not None:
+        return delegated
     return app_data_dir() / "silo.db"
 
 
@@ -157,6 +211,9 @@ def _win_restrict(path: Path) -> None:  # pragma: no cover - 平台特定
 
 def rust_backend_dir() -> Path:
     """Rust 后端二进制存放目录 (由 binary_manager 下载)。"""
+    delegated = _live_path("rust_backend_dir")
+    if delegated is not None:
+        return delegated
     d = app_data_dir() / "backends"
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -164,6 +221,9 @@ def rust_backend_dir() -> Path:
 
 def rust_backend_path() -> Path:
     """Rust 后端可执行文件路径 (按平台)。"""
+    delegated = _live_path("rust_backend_path")
+    if delegated is not None:
+        return delegated
     d = rust_backend_dir()
     if sys.platform == "win32":
         return d / "silo-backend.exe"
@@ -177,6 +237,8 @@ def rust_backend_path() -> Path:
 
 def reset_path_cache() -> None:
     """重置所有 lru_cache。**仅测试用**。"""
+    if _reset_live_path_cache():
+        return
     app_data_dir.cache_clear()
     _project_root.cache_clear()
 

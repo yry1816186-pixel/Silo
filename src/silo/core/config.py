@@ -29,7 +29,10 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from silo.platform.paths import config_path
+# v4: 解 core→platform 分层泄漏。
+# 原顶层 ``from silo.platform.paths import config_path`` 在 import 时即拖入
+# platform 子系统 (single_instance / sockets)。改为调用时惰性导入,
+# 让 core.config 可被纯逻辑测试导入而不触发任何 IO 副作用。
 
 # ---------------------------------------------------------------------------
 # 枚举与子配置
@@ -120,9 +123,11 @@ class SchedulerConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    refresh_interval_minutes: int = Field(60, ge=5, le=1440)
-    fetch_lookback_minutes: int = Field(70, ge=5, le=1440)
-    initial_lookback_minutes: int = Field(1440, ge=10, le=10080)  # 首次回看 24h
+    refresh_interval_minutes: int = Field(5, ge=2, le=1440)  # v3.3: 默认5分钟, 近实时
+    fetch_lookback_minutes: int = Field(10, ge=3, le=1440)  # v3.3: 默认10分钟 (略大于间隔)
+    initial_lookback_minutes: int = Field(
+        10080, ge=10, le=10080
+    )  # 首次回看 7 天 (新用户能看到一周待办)
     todo_stale_hours: int = Field(72, ge=1, le=720)
     todo_dedup_window_hours: int = Field(48, ge=1, le=720)
 
@@ -200,6 +205,8 @@ class WeChatCompanionConfig(BaseModel):
     wechat_exe_path: str = ""
     # 微信退出时, 是否同步退出 Silo (默认 False: Silo 继续常驻)
     quit_silo_when_wechat_exits: bool = False
+    # Silo 退出时是否同步关闭微信。默认关闭, 避免工具意外终止用户正在使用的微信。
+    close_wechat_with_silo: bool = False
     # 拉起微信后等待就绪秒数 (用于 Silo 启动微信场景)
     wechat_ready_timeout_seconds: int = Field(60, ge=5, le=300)
 
@@ -381,7 +388,11 @@ def load_settings(
     Returns:
         :class:`SiloSettings` 实例。
     """
-    path = path or config_path()
+    # v4: 惰性导入 platform.paths, 避免 core 顶层依赖 platform
+    if path is None:
+        from silo.platform.paths import config_path
+
+        path = config_path()
     file_data = _load_toml(path)
 
     # 合并: 文件 < overrides
@@ -398,7 +409,10 @@ def save_settings(settings: SiloSettings, path: Path | None = None) -> None:
         settings: 配置实例。
         path: 目标路径。None 用默认 :func:`config_path`。
     """
-    path = path or config_path()
+    if path is None:
+        from silo.platform.paths import config_path
+
+        path = config_path()
     data = settings.model_dump(mode="json")
     _dump_toml(data, path)
 

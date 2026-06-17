@@ -20,6 +20,7 @@ import sys
 import traceback
 from datetime import datetime
 from pathlib import Path
+from types import TracebackType
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +34,11 @@ def set_crash_log_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-def _format_crash_report(exc_type: type, exc_value: BaseException, tb) -> str:
+def _format_crash_report(
+    exc_type: type[BaseException],
+    exc_value: BaseException,
+    tb: TracebackType | None,
+) -> str:
     """格式化崩溃报告 (带环境信息)。"""
     from silo import __version__
 
@@ -85,6 +90,14 @@ def _show_crash_dialog(report: str, log_path: Path | None) -> None:
             # 无 QApplication, 退回 stderr
             return
 
+        # v4: 测试 / headless 环境不弹模态框, 否则 dlg.exec() 永久阻塞。
+        # PYTEST_CURRENT_TEST 由 pytest 在测试运行时设置; SILO_HEADLESS 显式标记无头。
+        import os
+
+        if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("SILO_HEADLESS"):
+            log.warning("测试 / headless 环境, 崩溃对话框退回 stderr (报告: %s)", log_path)
+            return
+
         dlg = QDialog()
         dlg.setWindowTitle("😱 Silo 遇到了一个错误")
         dlg.setMinimumSize(560, 420)
@@ -114,7 +127,7 @@ def _show_crash_dialog(report: str, log_path: Path | None) -> None:
             from PySide6.QtGui import QDesktopServices
 
             QDesktopServices.openUrl(
-                QUrl("https://github.com/silo-assistant/silo/issues/new?template=bug_report.md")
+                QUrl("https://github.com/yry1816186-pixel/Silo/issues/new?template=bug_report.md")
             )
 
         copy_btn = QPushButton("📋 复制到剪贴板")
@@ -136,7 +149,11 @@ def _show_crash_dialog(report: str, log_path: Path | None) -> None:
         log.debug("GUI 崩溃对话框显示失败, 退回 stderr", exc_info=True)
 
 
-def _crash_excepthook(exc_type, exc_value, tb) -> None:
+def _crash_excepthook(
+    exc_type: type[BaseException],
+    exc_value: BaseException,
+    tb: TracebackType | None,
+) -> None:
     """全局异常钩子。"""
     # 先打到标准 logging
     log.critical("未处理异常", exc_info=(exc_type, exc_value, tb))
