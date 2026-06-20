@@ -213,11 +213,15 @@ renderer 既能被 MainWindow 持有, 也能在测试里直接 new 出来喂假�
 
 按独立性 + 风险排序:
 
-1. ✅ **渲染层** (本 spec) — 最大块, 先动
-2. **UI 构建层** (`_build_*` ~260 行 → ui/builder.py) — 纯构造, 低风险
-3. **离线监控** (`_OfflineProbe` + 5 方法 → ui/offline_monitor.py) — 独立子系统
-4. **概览面板** (`_update_overview` 等 → ui/overview_panel.py) — 中等耦合
-5. **dialog 接线** (`_open_*` 3 方法) — 可考虑留主窗口或合进 builder
+1. ✅ **渲染层** (本 spec, 4.2.0) — 已完成, main_window 1522→1167
+2. ✅ **辅助组件类** (4.3.0) — 已完成, 6 个自包含类拆至 ui/_main_helpers.py, →1059
+3. ✅ **命令面板 action 列表** (4.4.0) — 已完成, build_main_window_actions 集中定义, →982
+4. ⏸️ **UI 构建层 / dialog 接线 / 离线状态机** — 评估后决定**不拆**:
+   这些方法 (`_build_*` / `_open_*` / `_set_offline`) 与 self 深度耦合 (写
+   self.palette / self.theme_name / self.repo, 调 self._apply_theme / _refresh_display),
+   强行提取只会增加间接层而无真正解耦, 边际收益递减。当前 main_window 982 行
+   已是合理规模 (核心是 __init__ 109 行 + 事件路由 + 生命周期)。
 
-拆完前 4 步, main_window 预期降到 ~500 行, 只剩信号路由 + 生命周期 + 主题切换,
-达到合理规模。
+**结论**: 三步拆分共移出 ~640 行, main_window 1522→982 (-35%), 拆出的模块
+(list_renderer / _main_helpers / command_palette factory) 全部可独立单测,
+UI 测试从 0 起步新增 24 个。架构目标达成, 停在此处。
