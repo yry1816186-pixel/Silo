@@ -34,13 +34,11 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
-    QDialogButtonBox,
-    QFormLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -50,7 +48,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QStackedWidget,
     QTabBar,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -59,6 +56,24 @@ from silo.core.config import ThemeName
 from silo.core.models import TodoStatus
 from silo.core.repository import Repository
 from silo.scheduler.engine import RefreshResult, Scheduler
+from silo.ui._main_helpers import (
+    DataUpdateRelay as _DataUpdateRelay,
+)
+from silo.ui._main_helpers import (
+    OfflineProbe as _OfflineProbe,
+)
+from silo.ui._main_helpers import (
+    ProgressRelay as _ProgressRelay,
+)
+from silo.ui._main_helpers import (
+    QuickAddDialog as _QuickAddDialog,
+)
+from silo.ui._main_helpers import (
+    SignalRelay as _SignalRelay,
+)
+from silo.ui._main_helpers import (
+    StatusRelay as _StatusRelay,
+)
 from silo.ui.list_renderer import ListRenderer, RenderCallbacks, RenderContext
 from silo.ui.themes.manager import TOKENS, Palette, generate_qss, get_palette, next_theme
 from silo.ui.widgets.common import (
@@ -71,131 +86,8 @@ from silo.ui.widgets.icon import IconButton, IconLabel
 
 log = logging.getLogger(__name__)
 
-
-# ---------------------------------------------------------------------------
-# 跨线程信号中转
-# ---------------------------------------------------------------------------
-
-
-class _SignalRelay(QObject):
-    """跨线程信号中转器。
-
-    后台线程调用 :meth:`forward` (普通方法, 可在任意线程调用),
-    Qt 自动把信号投递 marshal 到 ``_SignalRelay`` 所在线程 (必须是主线程)。
-    """
-
-    relayed = Signal(object)  # 携带 RefreshResult
-
-    def forward(self, result: RefreshResult) -> None:
-        """从任意线程调用, 自动 marshal 到主线程。"""
-        self.relayed.emit(result)
-
-
-class _ProgressRelay(QObject):
-    """跨线程分析进度中转 (done, total) -> 主线程信号。"""
-
-    progressed = Signal(int, int)
-
-    def forward(self, done: int, total: int) -> None:
-        self.progressed.emit(done, total)
-
-
-class _DataUpdateRelay(QObject):
-    """跨线程数据更新中转 -> 主线程刷新 UI。"""
-
-    updated = Signal()
-
-    def forward(self, **_payload: object) -> None:
-        self.updated.emit()
-
-
-class _StatusRelay(QObject):
-    """跨线程状态栏文案中转。"""
-
-    changed = Signal(str)
-    wechat_launch_finished = Signal()
-
-    def forward(self, message: str) -> None:
-        self.changed.emit(message)
-
-    def forward_wechat_launch_finished(self) -> None:
-        self.wechat_launch_finished.emit()
-
-
-# ---------------------------------------------------------------------------
-# 主窗口
-# ---------------------------------------------------------------------------
-
-
-class _OfflineProbe(QThread):
-    """后台探测微信是否在运行 (避免主线程阻塞)。
-
-    Bug 修复: is_wechat_running_fast 内部用 psutil 枚举进程, 虽然单次很快,
-    但仍可能在进程数极多时耗时几十 ms; 放到子线程可保证 UI 主线程零阻塞,
-    即使 psutil 偶发慢也不影响交互。
-    """
-
-    finished_signal = Signal(bool)  # running: True/False
-
-    def run(self) -> None:
-        try:
-            from silo.platform.companion import is_wechat_running_fast
-
-            running = is_wechat_running_fast()
-        except Exception:
-            log.debug("后台微信状态探测异常", exc_info=True)
-            running = False
-        # Signal 发射是线程安全的, Qt 会队列到主线程
-        self.finished_signal.emit(bool(running))
-
-
-class _QuickAddDialog(QDialog):
-    """快速新增待办对话框。"""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("新增待办")
-        self.setMinimumWidth(420)
-
-        layout = QVBoxLayout(self)
-        form = QFormLayout()
-
-        self._title = QLineEdit()
-        self._title.setPlaceholderText("例如: 明天10点交报告")
-        form.addRow("内容:", self._title)
-
-        self._due = QLineEdit()
-        self._due.setPlaceholderText("留空则从内容自动识别")
-        form.addRow("截止:", self._due)
-
-        self._priority = QComboBox()
-        self._priority.addItem("自动", "")
-        self._priority.addItem("高", "high")
-        self._priority.addItem("中", "medium")
-        self._priority.addItem("低", "low")
-        form.addRow("优先级:", self._priority)
-
-        self._detail = QTextEdit()
-        self._detail.setPlaceholderText("补充说明")
-        self._detail.setFixedHeight(84)
-        form.addRow("说明:", self._detail)
-
-        layout.addLayout(form)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def values(self) -> tuple[str, str, str, str]:
-        return (
-            self._title.text().strip(),
-            self._detail.toPlainText().strip(),
-            self._due.text().strip(),
-            str(self._priority.currentData() or ""),
-        )
+# 跨线程信号中转 / 后台探测 / 快速新增对话框等辅助类已拆至 ui/_main_helpers.py,
+# 这里以 _ 前缀别名导入沿用旧引用 (SignalRelay -> _SignalRelay 等)。
 
 
 class MainWindow(QMainWindow):

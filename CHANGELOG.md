@@ -5,6 +5,30 @@ All notable changes to **思路 Silo** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.0] — 2026-06-20
+
+### 🏗️ 渐进式架构重构 (第二步): 辅助组件类拆出
+
+把原本与 MainWindow 同文件、但本就自包含的 6 个辅助类拆到独立模块,
+main_window 只剩窗口本身。这些类原处同文件纯属历史偶然, 无 self 耦合,
+是最干净的拆分目标 (相比 `_build_*` 方法对 self 的高度依赖, 辅助类先拆更稳)。
+
+- **新增 `ui/_main_helpers.py`** (163 行): 4 个跨线程信号中转
+  (`SignalRelay`/`ProgressRelay`/`DataUpdateRelay`/`StatusRelay`) +
+  `OfflineProbe` (后台微信探测线程) + `QuickAddDialog` (快速新增对话框)。
+  类名去掉前导下划线 (它们现在是模块的正式导出), main_window 以 `as _Foo` 别名
+  导入沿用旧引用, app.py 等外部不受影响。
+- **`main_window.py` 1522 → 1059 行** (累计 -463, **-30%**): 删除 6 个类定义块。
+- **命名约定**: `_main_helpers` 带前导下划线表示这是 main_window 的实现细节,
+  不属于公开 UI API。
+
+### 🧪 测试
+
+- **新增 `tests/ui/test_main_helpers.py`** (7 测试): 4 个中转类的 forward→signal
+  转发 (用 qtbot.waitSignal), QuickAddDialog.values() 四元组 (含默认空值),
+  OfflineProbe.run() 同步跑不崩且 emit bool。
+- **586 → 593** (+7), ruff 全绿。
+
 ## [4.2.0] — 2026-06-20
 
 ### 🏗️ 渐进式架构重构 (第一步): 从 main_window 拆出渲染层

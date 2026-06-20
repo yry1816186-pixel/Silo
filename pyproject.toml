@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 # =============================================================================
 [project]
 name = "silo-assistant"
-version = "4.2.0"
+version = "4.3.0"
 description = "思路 Silo — 本地优先的智能事务助手。本地 LLM 从你的聊天源增量提取待办、文件与会话摘要,桌面常驻提醒。"
 readme = "README.md"
 requires-python = ">=3.11"
