@@ -5,6 +5,31 @@ All notable changes to **思路 Silo** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.7.0] — 2026-06-20
+
+### 🏗️ 渐进式架构重构 (第五步): app.run_app 拆出 app_wiring.py
+
+`run_app` 是 321 行的巨型编排函数, 混了启动序列 + 组件装配 + 6 个内联信号处理器
+闭包 (刷新/待办操作/文件操作/单实例 IPC/托盘通知/提醒服务)。本次把后两类
+(信号接线 + 可选集成) 拆到 `app_wiring.py`, run_app 只剩"启动序列"。
+
+- **新增 `src/silo/app_wiring.py`** (324 行, 7 个函数):
+  `wire_refresh` / `handle_todo_action` / `handle_file_action` /
+  `setup_single_instance` / `setup_tray_and_notifications` /
+  `setup_reminder_service` / `setup_quit_handler`。每个函数接受已构造的对象
+  (window/scheduler/repo/components), 不构造任何东西, 职责单一。
+- **`app.py` 966 → 763 行** (-203, **-21%**): run_app 从 321 行降到 ~130 行,
+  只剩启动序列 (崩溃处理器 → 初始化 → 装配 → 建窗 → 接线 → 显示 → exec)。
+- **可测性提升**: 原 22% 覆盖的 app.py 里那些内联闭包无法单测; 拆出后
+  handle_file_action/handle_todo_action 成为纯函数, 可用临时 repo 直接验证落库。
+
+### 🧪 测试
+
+- **新增 `tests/unit/test_app_wiring.py`** (8 测试): handle_file_action
+  (handled/未知action) · handle_todo_action (done/dismiss/postpone/view不存在) ·
+  wire_refresh connect · setup_quit_handler connect。
+- **615 → 623** (+8), mypy 全绿 (78 文件), ruff 全绿。
+
 ## [4.6.0] — 2026-06-20
 
 ### 🏗️ 渐进式架构重构 (第四步): themes/manager.py 拆出 palettes.py
