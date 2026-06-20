@@ -177,3 +177,28 @@ def test_skeleton_colors_contrast() -> None:
     assert lum(LIGHT_WARM.skeleton_shimmer) >= lum(LIGHT_WARM.skeleton_base)
     # 深色主题: shimmer 应比 base 亮
     assert lum(MIDNIGHT.skeleton_shimmer) >= lum(MIDNIGHT.skeleton_base)
+
+
+# ---- 4.6.0: palettes.py 拆分后的模块级回归 ----
+
+
+@pytest.mark.unit
+def test_palettes_module_reexports_match_manager() -> None:
+    """palettes.py 与 manager.py 导出的 Palette/配色实例是同一对象 (拆分无分裂)。"""
+    from silo.ui.themes import manager, palettes
+
+    assert manager.Palette is palettes.Palette
+    assert manager.MIDNIGHT is palettes.MIDNIGHT
+    assert manager.DARK is palettes.DARK
+    assert manager.LIGHT is palettes.LIGHT
+    assert manager.LIGHT_WARM is palettes.LIGHT_WARM
+    assert manager.LIGHT_COOL is palettes.LIGHT_COOL
+
+
+@pytest.mark.unit
+def test_palettes_resolve_system_does_not_crash(qapp) -> None:
+    """resolve_system_palette 在有 QApplication 时能解析出 DARK 或 LIGHT。"""
+    from silo.ui.themes.palettes import DARK, LIGHT, resolve_system_palette
+
+    p = resolve_system_palette()
+    assert p in (DARK, LIGHT)

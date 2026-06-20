@@ -5,6 +5,31 @@ All notable changes to **思路 Silo** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.6.0] — 2026-06-20
+
+### 🏗️ 渐进式架构重构 (第四步): themes/manager.py 拆出 palettes.py
+
+`ui/themes/manager.py` 是 1105 行的巨型模块, 混了三件事: 设计 token (度量) +
+配色数据 + QSS 引擎。本次把**配色数据 + 解析逻辑**拆到 `themes/palettes.py`,
+manager 只保留 token 与 QSS 引擎。
+
+- **新增 `ui/themes/palettes.py`** (348 行): `Palette` 数据类 + 四套配色实例
+  (MIDNIGHT/DARK/LIGHT_COOL/LIGHT_WARM) + 主题注册表 (`_THEMES`/`_DARK_BASE`/
+  `_LIGHT_BASE`) + 解析函数 (`get_palette`/`all_themes`/`next_theme`/
+  `resolve_system_palette`/`_system_is_dark`)。无循环依赖 (Palette 在本模块定义,
+  manager 与 widgets 通过本模块导入)。
+- **`manager.py` 1105 → 799 行** (-306, **-28%**): 删除 Palette 类/实例/解析函数,
+  以 re-export 导入保持向后兼容 (大量代码 `from silo.ui.themes.manager import Palette`,
+  拆分后无需改任何调用方)。
+- **拆分边界清晰**: palettes = 配色*数据*与*解析* (除 _system_is_dark 外无 Qt 依赖);
+  manager = 设计*度量 token* (Tokens/MOTION/DensityMode) 与 *QSS 引擎* (generate_qss)。
+
+### 🧪 测试
+
+- `tests/ui/test_themes.py` +2: palettes.py 与 manager.py 导出对象同一性验证
+  (拆分无分裂) + resolve_system_palette 不崩。原 14 个主题测试全过 (验证 re-export 链)。
+- **613 passed**, mypy 全绿, ruff 全绿。
+
 ## [4.5.0] — 2026-06-20
 
 ### 🎯 智能准确性: 规则兜底 F1 66.7% → 100% (golden set 17→30)
