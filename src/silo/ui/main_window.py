@@ -574,87 +574,10 @@ class MainWindow(QMainWindow):
         _seq("Escape", self._clear_search)
 
     def _open_command_palette(self) -> None:
-        """v4: 打开命令面板 (⌘K)。"""
-        from silo.ui.dialogs.command_palette import CommandAction, CommandPalette
+        """v4: 打开命令面板 (⌘K)。命令列表定义在 command_palette.build_main_window_actions。"""
+        from silo.ui.dialogs.command_palette import CommandPalette, build_main_window_actions
 
-        actions = [
-            CommandAction(
-                id="quick-add",
-                title="新增待办",
-                hint="手动记录一条事项",
-                group="操作",
-                icon="plus",
-                run=self._open_quick_add,
-            ),
-            CommandAction(
-                id="refresh",
-                title="立即刷新",
-                hint="重新拉取消息并分析",
-                group="操作",
-                icon="refresh",
-                shortcut="Ctrl+R",
-                run=self._on_refresh_clicked,
-            ),
-            CommandAction(
-                id="cycle-theme",
-                title="切换主题",
-                hint="在深色/浅色/午夜之间循环",
-                group="操作",
-                icon="palette",
-                shortcut="Ctrl+T",
-                run=self._cycle_theme,
-            ),
-            CommandAction(
-                id="open-settings",
-                title="打开设置",
-                group="操作",
-                icon="settings",
-                run=self._open_settings,
-            ),
-            CommandAction(
-                id="open-ai",
-                title="打开 AI 助手",
-                group="操作",
-                icon="brain",
-                run=self._open_ai_assistant,
-            ),
-            CommandAction(
-                id="goto-todos",
-                title="待办",
-                hint="切换到待办标签页",
-                group="导航",
-                icon="list-checks",
-                shortcut="Ctrl+1",
-                run=lambda: self._tabbar.setCurrentIndex(self._TAB_TODO),
-            ),
-            CommandAction(
-                id="goto-files",
-                title="文件",
-                hint="切换到文件标签页",
-                group="导航",
-                icon="paperclip",
-                shortcut="Ctrl+2",
-                run=lambda: self._tabbar.setCurrentIndex(self._TAB_FILE),
-            ),
-            CommandAction(
-                id="goto-sessions",
-                title="会话",
-                hint="切换到会话标签页",
-                group="导航",
-                icon="message-square",
-                shortcut="Ctrl+3",
-                run=lambda: self._tabbar.setCurrentIndex(self._TAB_SESSION),
-            ),
-            CommandAction(
-                id="focus-search",
-                title="搜索待办",
-                hint="聚焦搜索框",
-                group="导航",
-                icon="search",
-                shortcut="Ctrl+F",
-                run=self._search.setFocus,
-            ),
-        ]
+        actions = build_main_window_actions(self)
         palette_dlg = CommandPalette(self, actions, palette=self.palette)
         palette_dlg.exec()
 

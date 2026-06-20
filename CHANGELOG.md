@@ -5,6 +5,27 @@ All notable changes to **思路 Silo** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.0] — 2026-06-20
+
+### 🏗️ 渐进式架构重构 (第三步): 命令面板 action 列表提取
+
+把 `_open_command_palette` 里 84 行的命令列表定义搬到 `CommandAction` 定义旁边,
+main_window 里只剩 4 行的薄委托。
+
+- **`ui/dialogs/command_palette.py` 新增 `build_main_window_actions(window)`**:
+  9 条命令 (新增/刷新/切主题/设置/AI/3 个 tab 导航/搜索) 的集中定义点。命令的
+  `run` 回调引用 window 方法 (运行时绑定避免循环导入, window 仅作类型提示用
+  `TYPE_CHECKING` 保护)。整函数豁免 `SLF001` (有意访问 MainWindow 私有 handler)。
+- **`main_window._open_command_palette` 84 → 4 行**: 只负责 `build_main_window_actions(self)`
+  + 打开 dialog。
+- **`main_window.py` 1059 → 982 行** (累计 1522→982, **-35%**)。
+
+### 🧪 测试
+
+- `tests/ui/test_command_palette.py` +2: `build_main_window_actions` 返回 9 条
+  唯一 id 命令 + 分组齐全; 每条 `run` 回调可调用不抛 (用桩对象验证接线)。
+- **593 → 595** (+2), ruff 全绿。
+
 ## [4.3.0] — 2026-06-20
 
 ### 🏗️ 渐进式架构重构 (第二步): 辅助组件类拆出

@@ -105,3 +105,62 @@ def test_command_palette_keyword_search(qapp) -> None:
     # 英文关键词也能命中
     dlg._search.setText("refresh")
     assert len(dlg._filtered) == 1
+
+
+class _StubTabBar:
+    def setCurrentIndex(self, _idx: int) -> None:  # noqa: N802  — 对齐 Qt API
+        ...
+
+
+class _StubSearch:
+    def setFocus(self) -> None:  # noqa: N802  — 对齐 Qt API
+        ...
+
+
+class _StubWindow:
+    """最小 MainWindow 桩: 提供建 actions 所需的可调用属性与 _tabbar/_search。"""
+
+    def __init__(self) -> None:
+        self._TAB_TODO = 0
+        self._TAB_FILE = 1
+        self._TAB_SESSION = 2
+        self._tabbar = _StubTabBar()
+        self._search = _StubSearch()
+
+    def _open_quick_add(self) -> None:
+        ...
+
+    def _on_refresh_clicked(self) -> None:
+        ...
+
+    def _cycle_theme(self) -> None:
+        ...
+
+    def _open_settings(self) -> None:
+        ...
+
+    def _open_ai_assistant(self) -> None:
+        ...
+
+
+@pytest.mark.unit
+def test_build_main_window_actions_returns_unique_ids(qapp) -> None:
+    """build_main_window_actions 返回 9 条命令, id 唯一, 分组齐全。"""
+    from silo.ui.dialogs.command_palette import build_main_window_actions
+
+    actions = build_main_window_actions(_StubWindow())
+    ids = [a.id for a in actions]
+    assert len(ids) == 9
+    assert len(set(ids)) == 9  # 唯一
+    groups = {a.group for a in actions}
+    assert groups == {"操作", "导航"}
+
+
+@pytest.mark.unit
+def test_build_main_window_actions_run_callbacks_executable(qapp) -> None:
+    """每条命令的 run 回调可被调用不抛异常 (接线无断链)。"""
+    from silo.ui.dialogs.command_palette import build_main_window_actions
+
+    actions = build_main_window_actions(_StubWindow())
+    for a in actions:
+        a.run()  # 不抛即通过

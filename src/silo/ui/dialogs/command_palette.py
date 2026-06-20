@@ -27,6 +27,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal
+
+if TYPE_CHECKING:
+    from silo.ui.main_window import MainWindow
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -48,7 +51,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-__all__ = ["CommandAction", "CommandPalette", "fuzzy_score"]
+__all__ = [
+    "CommandAction",
+    "CommandPalette",
+    "build_main_window_actions",
+    "fuzzy_score",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +121,97 @@ def fuzzy_score(query: str, target: str) -> int:
     if qi < len(query):
         return -1  # 未全部匹配
     return score
+
+
+def build_main_window_actions(window: MainWindow) -> list[CommandAction]:
+    """构造 MainWindow 命令面板的命令列表。
+
+    把 action 定义从 main_window._open_command_palette (84 行) 拆出, 集中到
+    CommandAction 定义旁边。命令的 ``run`` 回调引用 window 的方法 (运行时绑定,
+    避免循环导入; window 仅作类型提示用 TYPE_CHECKING 保护)。
+
+    这里有意访问 MainWindow 的私有 handler (``_open_quick_add`` 等), 故整函数豁免
+    SLF001。
+    """
+    # ruff: noqa: SLF001
+    return [
+        CommandAction(
+            id="quick-add",
+            title="新增待办",
+            hint="手动记录一条事项",
+            group="操作",
+            icon="plus",
+            run=window._open_quick_add,
+        ),
+        CommandAction(
+            id="refresh",
+            title="立即刷新",
+            hint="重新拉取消息并分析",
+            group="操作",
+            icon="refresh",
+            shortcut="Ctrl+R",
+            run=window._on_refresh_clicked,
+        ),
+        CommandAction(
+            id="cycle-theme",
+            title="切换主题",
+            hint="在深色/浅色/午夜之间循环",
+            group="操作",
+            icon="palette",
+            shortcut="Ctrl+T",
+            run=window._cycle_theme,
+        ),
+        CommandAction(
+            id="open-settings",
+            title="打开设置",
+            group="操作",
+            icon="settings",
+            run=window._open_settings,
+        ),
+        CommandAction(
+            id="open-ai",
+            title="打开 AI 助手",
+            group="操作",
+            icon="brain",
+            run=window._open_ai_assistant,
+        ),
+        CommandAction(
+            id="goto-todos",
+            title="待办",
+            hint="切换到待办标签页",
+            group="导航",
+            icon="list-checks",
+            shortcut="Ctrl+1",
+            run=lambda: window._tabbar.setCurrentIndex(window._TAB_TODO),
+        ),
+        CommandAction(
+            id="goto-files",
+            title="文件",
+            hint="切换到文件标签页",
+            group="导航",
+            icon="paperclip",
+            shortcut="Ctrl+2",
+            run=lambda: window._tabbar.setCurrentIndex(window._TAB_FILE),
+        ),
+        CommandAction(
+            id="goto-sessions",
+            title="会话",
+            hint="切换到会话标签页",
+            group="导航",
+            icon="message-square",
+            shortcut="Ctrl+3",
+            run=lambda: window._tabbar.setCurrentIndex(window._TAB_SESSION),
+        ),
+        CommandAction(
+            id="focus-search",
+            title="搜索待办",
+            hint="聚焦搜索框",
+            group="导航",
+            icon="search",
+            shortcut="Ctrl+F",
+            run=window._search.setFocus,
+        ),
+    ]
 
 
 class CommandPalette(QDialog):
