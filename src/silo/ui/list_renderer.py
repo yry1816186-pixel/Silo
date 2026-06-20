@@ -1,0 +1,479 @@
+"""列表区渲染器 — 从 :mod:`silo.ui.main_window` 拆出的渲染逻辑集中点。
+
+把"待办 / 文件 / 会话"三个 tab 的列表渲染 (~400 行) 从 1522 行的
+:class:`~silo.ui.main_window.MainWindow` 上帝对象里剥离出来, 通过显式的
+:data:`RenderContext` (纯数据) + :data:`RenderCallbacks` (用户操作回调) +
+两个信号引用解耦。MainWindow 不再持有渲染细节, 只负责装配和事件路由。
+
+设计约束
+    - 列表区是 :class:`QStackedWidget` (每 tab 一页, 每页是带 ``content_layout``
+      的 scroll area), 故 renderer 持有 ``stack`` 引用而非单个 layout。
+    - ``todo_action`` / ``file_action`` 信号由 MainWindow 定义并被
+      :mod:`silo.app` 连接, 故 renderer 只持有信号引用并 emit, 不自行声明。
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from PySide6.QtCore import Qt, SignalInstance
+from PySide6.QtGui import QCursor
+from PySide6.QtWidgets import (
+    QFrame,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from silo.core.models import Priority, TodoStatus
+from silo.core.repository import Repository
+from silo.ui.themes.manager import TOKENS, Palette
+from silo.ui.widgets.common import EmptyState, SectionHeader, Skeleton, ToastHost
+from silo.ui.widgets.fmt import format_relative, format_size
+from silo.ui.widgets.todo_card import TodoCard
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class RenderContext:
+    """一次渲染所需的全部纯数据输入。"""
+
+    repo: Repository
+    palette: Palette
+    wechat_offline: bool
+    search_text: str
+    sort_order: str
+    priority_filter: str
+
+
+@dataclass(frozen=True, slots=True)
+class RenderCallbacks:
+    """用户在渲染出来的 widget 上的操作回调用, 由 MainWindow 实现。
+
+    渲染层不直接操作数据源或弹 dialog, 只把"用户想做某事"转回主窗口。
+    """
+
+    on_clear_filters: Callable[[], None]
+    on_refresh_clicked: Callable[[], None]
+    on_launch_wechat: Callable[[], None]
+    on_open_quick_add: Callable[[], None]
+
+
+class ListRenderer:
+    """列表区渲染器: 待办 / 文件 / 会话三 tab 的渲染逻辑集中点。
+
+    Usage::
+
+        renderer = ListRenderer(stack=self._stack, toast_host=self._toast_host,
+                                todo_action=self.todo_action, file_action=self.file_action)
+        renderer.render_todos(ctx, cb)
+    """
+
+    def __init__(
+        self,
+        *,
+        stack: QStackedWidget,
+        toast_host: ToastHost,
+        todo_action: SignalInstance,
+        file_action: SignalInstance,
+    ) -> None:
+        self._stack = stack
+        self._toast = toast_host
+        self._todo_action = todo_action
+        self._file_action = file_action
+        self._todo_cards: list[TodoCard] = []
+
+    # ------------------------------------------------------------------
+    # 三个 tab 的公开入口
+    # ------------------------------------------------------------------
+
+    def render_todos(self, ctx: RenderContext, cb: RenderCallbacks) -> None:
+        self._clear_list()
+        # Bug 修复: 微信离线时顶部置顶离线 banner (提示以下为历史数据)
+        if ctx.wechat_offline:
+            self._add_offline_banner(ctx.palette)
+        todos = ctx.repo.list_todos(status=(TodoStatus.OPEN,), limit=100)
+
+        # 筛选
+        if ctx.priority_filter != "all":
+            pri_map = {
+                "high": Priority.HIGH,
+                "medium": Priority.MEDIUM,
+                "low": Priority.LOW,
+            }
+            want = pri_map.get(ctx.priority_filter)
+            if want is not None:
+                todos = [t for t in todos if t.priority == want]
+
+        # 搜索
+        if ctx.search_text:
+            q = ctx.search_text
+            todos = [
+                t
+                for t in todos
+                if q in t.title.lower()
+                or q in (t.detail or "").lower()
+                or q in (t.source_chat or "").lower()
+            ]
+
+        # 排序
+        if ctx.sort_order == "time":
+            todos.sort(key=lambda t: -(t.source_msg_ts or 0))
+        elif ctx.sort_order == "due":
+            todos.sort(key=lambda t: t.due_at if t.due_at else float("inf"))
+        else:  # priority
+            todos.sort(key=lambda t: (t.priority, -(t.source_msg_ts or 0), t.due_at or 0))
+
+        if not todos:
+            if ctx.search_text or ctx.priority_filter != "all":
+                self._add_empty_state(
+                    ctx.palette,
+                    "empty-search",
+                    "没有匹配的待办",
+                    "当前筛选下没有结果。",
+                    action_text="清除筛选",
+                    on_action=cb.on_clear_filters,
+                )
+            elif ctx.wechat_offline:
+                self._add_empty_state(
+                    ctx.palette,
+                    "empty-error",
+                    "微信未运行",
+                    "以下列表不会继续更新。",
+                    action_text="启动微信",
+                    on_action=cb.on_launch_wechat,
+                )
+            else:
+                self._add_empty_state(
+                    ctx.palette,
+                    "empty-todos",
+                    "暂无待办",
+                    "当前没有需要处理的事项。",
+                    action_text="新增待办",
+                    on_action=cb.on_open_quick_add,
+                )
+            return
+
+        # 把"逾期/紧迫"单独分组提示
+        overdue = [t for t in todos if t.is_overdue]
+        if overdue and ctx.sort_order == "priority":
+            self._add_section(ctx.palette, "逾期 / 紧急", icon="alert-triangle", count=len(overdue))
+            for td in overdue[:15]:
+                if td in todos:
+                    self._add_todo_card(ctx, td)
+            rest = [t for t in todos if not t.is_overdue]
+            if rest:
+                # Bug 修复: 微信离线时标注'历史', 让用户清楚这不是实时数据
+                label = "历史待办" if ctx.wechat_offline else "其他待办"
+                self._add_section(ctx.palette, label, icon="list-checks", count=len(rest))
+                for td in rest[:15]:
+                    self._add_todo_card(ctx, td)
+        else:
+            label = "历史待办" if ctx.wechat_offline else "待办任务"
+            self._add_section(ctx.palette, label, icon="list-checks", count=len(todos))
+            for td in todos[:30]:
+                self._add_todo_card(ctx, td)
+
+    def render_files(self, ctx: RenderContext, cb: RenderCallbacks) -> None:
+        self._clear_list()
+        files = ctx.repo.list_pending_files(limit=50)
+        if not files:
+            self._add_empty_state(
+                ctx.palette,
+                "empty-files",
+                "暂无待处理文件",
+                "当前没有待处理文件。",
+                action_text="立即刷新",
+                on_action=cb.on_refresh_clicked,
+            )
+            return
+        total = ctx.repo.count_pending_files()
+        self._add_section(ctx.palette, "待处理文件", icon="paperclip", count=total)
+
+        for f in files[:20]:
+            self._add_widget_to_list(self._make_file_row(ctx.palette, f))
+
+    def render_sessions(self, ctx: RenderContext, cb: RenderCallbacks) -> None:
+        self._clear_list()
+        now = datetime.now()
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        sessions = ctx.repo.sessions_since(today_start)
+        if not sessions:
+            self._add_empty_state(
+                ctx.palette,
+                "empty-sessions",
+                "今天还没有会话",
+                "今天还没有可展示的会话摘要。",
+                action_text="立即刷新",
+                on_action=cb.on_refresh_clicked,
+            )
+            return
+
+        by_wxid: dict[str, object] = {}
+        for s in sessions:
+            wid = s.source_wxid
+            if wid not in by_wxid or s.window_end > getattr(by_wxid[wid], "window_end", 0):
+                by_wxid[wid] = s
+        sorted_sessions = sorted(
+            by_wxid.values(),
+            key=lambda s: getattr(s, "window_end", 0),
+            reverse=True,
+        )
+
+        self._add_section(ctx.palette, "今日会话", icon="message-square", count=len(sorted_sessions))
+        for s in sorted_sessions[:15]:
+            icon = "👥" if getattr(s, "is_group", False) else "💬"
+            name = getattr(s, "source_chat", "") or getattr(s, "source_wxid", "")
+            if len(name) > 20:
+                name = name[:20] + "…"
+            subtitle_parts = [
+                f"{getattr(s, 'msg_count', 0)} 条消息",
+                f"{getattr(s, 'sender_count', 0)} 人发言",
+            ]
+            snippet = getattr(s, "snippet", "")
+            row = self._make_meta_row(
+                ctx.palette,
+                icon=icon,
+                title=name,
+                subtitle=" · ".join(subtitle_parts),
+                extra=snippet,
+            )
+            self._add_widget_to_list(row)
+
+    # ------------------------------------------------------------------
+    # 卡片 / 行构造
+    # ------------------------------------------------------------------
+
+    def _add_todo_card(self, ctx: RenderContext, td: TodoCard) -> None:  # type: ignore[no-untyped-def]
+        card = TodoCard(td, ctx.palette)
+        # Bug 修复: 微信离线时灰显历史卡片 (透明度降到 55%)
+        if ctx.wechat_offline:
+            eff = QGraphicsOpacityEffect(card)
+            eff.setOpacity(0.55)
+            card.setGraphicsEffect(eff)
+        card.done_clicked.connect(lambda tid: self._todo_action.emit(tid, "done"))
+        card.dismiss_clicked.connect(lambda tid: self._todo_action.emit(tid, "dismiss"))
+        card.view_context_clicked.connect(lambda tid: self._todo_action.emit(tid, "view"))
+        card.copy_clicked.connect(lambda tid: self._todo_action.emit(tid, "copy"))
+        card.postpone_clicked.connect(self._on_postpone)
+        self._todo_cards.append(card)
+        self._add_widget_to_list(card)
+
+    def _on_postpone(self, todo_id: int, hours: int) -> None:
+        """推迟待办: 通过 todo_action 信号传出, app.py 负责落库。"""
+        self._todo_action.emit(todo_id, f"postpone:{hours}")
+
+    def _make_file_row(self, palette: Palette, file_item) -> QWidget:  # type: ignore[no-untyped-def]
+        """文件列表行: 元信息 + 快速处理操作。"""
+        p = palette
+        t = TOKENS
+        frame = QFrame()
+        frame.setObjectName("card")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(t.sp_3, t.sp_2, t.sp_3, t.sp_2)
+        layout.setSpacing(t.sp_2)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(t.sp_2)
+
+        icon_lbl = QLabel("📄")
+        icon_lbl.setStyleSheet("border: none; background: transparent; font-size: 16px;")
+        top.addWidget(icon_lbl)
+
+        title_lbl = QLabel(file_item.file_name or "(未命名文件)")
+        title_lbl.setWordWrap(True)
+        title_lbl.setStyleSheet(
+            f"color: {p.text}; font-size: {t.fs_base}px; "
+            f"font-weight: {t.fw_medium}; border: none; background: transparent;"
+        )
+        top.addWidget(title_lbl, 1)
+        layout.addLayout(top)
+
+        subtitle = " · ".join(
+            self._filter_meta(
+                [
+                    file_item.sender,
+                    file_item.source_chat,
+                    format_size(file_item.file_size) if file_item.file_size else "",
+                    format_relative(file_item.source_msg_ts) if file_item.source_msg_ts else "",
+                ]
+            )
+        )
+        if subtitle:
+            sub_lbl = QLabel(subtitle)
+            sub_lbl.setStyleSheet(
+                f"color: {p.text_dim}; font-size: {t.fs_xs}px; "
+                f"border: none; background: transparent; padding-left: 24px;"
+            )
+            sub_lbl.setWordWrap(True)
+            layout.addWidget(sub_lbl)
+
+        actions = QHBoxLayout()
+        actions.setContentsMargins(24, 2, 0, 0)
+        actions.setSpacing(6)
+        actions.addStretch()
+        handled_btn = QPushButton("✓ 已处理")
+        handled_btn.setObjectName("primary")
+        handled_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        handled_btn.clicked.connect(
+            lambda checked=False, fid=file_item.id or 0: self._on_file_action(fid, "handled")
+        )
+        actions.addWidget(handled_btn)
+
+        dismiss_btn = QPushButton("忽略")
+        dismiss_btn.setObjectName("ghost")
+        dismiss_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        dismiss_btn.clicked.connect(
+            lambda checked=False, fid=file_item.id or 0: self._on_file_action(fid, "dismissed")
+        )
+        actions.addWidget(dismiss_btn)
+        layout.addLayout(actions)
+        return frame
+
+    def _on_file_action(self, file_id: int, action: str) -> None:
+        """文件快速操作: 写库交给 app.py, 渲染层负责反馈 toast。"""
+        if file_id <= 0:
+            return
+        self._file_action.emit(file_id, action)
+        if action == "handled":
+            self._toast.show("文件已标记处理", severity="success")
+        else:
+            self._toast.show("文件提醒已忽略", severity="info")
+
+    def _make_meta_row(
+        self,
+        palette: Palette,
+        *,
+        icon: str,
+        title: str,
+        subtitle: str = "",
+        extra: str = "",
+    ) -> QWidget:
+        """构造一个简洁的列表行 (图标 + 标题 + 副标题)。"""
+        p = palette
+        t = TOKENS
+        frame = QFrame()
+        frame.setObjectName("card")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(t.sp_3, t.sp_2, t.sp_3, t.sp_2)
+        layout.setSpacing(2)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(t.sp_2)
+        icon_lbl = QLabel(icon)
+        icon_lbl.setStyleSheet("border: none; background: transparent; font-size: 16px;")
+        top.addWidget(icon_lbl)
+        title_lbl = QLabel(title)
+        title_lbl.setStyleSheet(
+            f"color: {p.text}; font-size: {t.fs_base}px; "
+            f"font-weight: {t.fw_medium}; border: none; background: transparent;"
+        )
+        title_lbl.setWordWrap(True)
+        top.addWidget(title_lbl, 1)
+        layout.addLayout(top)
+
+        if subtitle:
+            sub_lbl = QLabel(subtitle)
+            sub_lbl.setStyleSheet(
+                f"color: {p.text_dim}; font-size: {t.fs_xs}px; "
+                f"border: none; background: transparent; padding-left: 24px;"
+            )
+            layout.addWidget(sub_lbl)
+        if extra:
+            extra = extra.strip()
+            if len(extra) > 60:
+                extra = extra[:60] + "…"
+            ex_lbl = QLabel(extra)
+            ex_lbl.setStyleSheet(
+                f"color: {p.text_faint}; font-size: {t.fs_xs}px; "
+                f"border: none; background: transparent; padding-left: 24px;"
+            )
+            ex_lbl.setWordWrap(True)
+            layout.addWidget(ex_lbl)
+        return frame
+
+    @staticmethod
+    def _filter_meta(parts: list[str]) -> list[str]:
+        return [p for p in parts if p]
+
+    # ------------------------------------------------------------------
+    # 列表 layout 操作 helper
+    # ------------------------------------------------------------------
+
+    def _current_content_layout(self) -> QVBoxLayout:
+        scroll = self._stack.currentWidget()
+        return scroll.content_layout  # type: ignore[attr-defined]
+
+    def _clear_list(self) -> None:
+        layout = self._current_content_layout()
+        while layout.count() > 1:  # 保留底部 stretch
+            item = layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+            elif item.layout():
+                self._delete_sublayout(item.layout())
+        self._todo_cards.clear()
+
+    def _delete_sublayout(self, layout) -> None:  # type: ignore[no-untyped-def]
+        while layout.count():
+            item = layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+            elif item.layout():
+                self._delete_sublayout(item.layout())
+
+    def _add_widget_to_list(self, widget: QWidget) -> None:
+        layout = self._current_content_layout()
+        layout.insertWidget(layout.count() - 1, widget)
+
+    def _add_section(
+        self, palette: Palette, title: str, *, icon: str = "", count: int | None = None
+    ) -> None:
+        self._add_widget_to_list(SectionHeader(title, icon=icon, count=count, palette=palette))
+
+    def _add_empty_state(
+        self,
+        palette: Palette,
+        icon: str,
+        title: str,
+        subtitle: str = "",
+        *,
+        action_text: str = "",
+        on_action: Callable[[], None] | None = None,
+    ) -> None:
+        state = EmptyState(icon, title, subtitle, action_text=action_text, palette=palette)
+        if on_action is not None:
+            state.action_clicked.connect(on_action)
+        self._add_widget_to_list(state)
+
+    def _add_skeletons(self, palette: Palette, n: int = 3) -> None:
+        for _ in range(n):
+            self._add_widget_to_list(Skeleton(72))
+
+    def _add_offline_banner(self, palette: Palette) -> None:
+        """Bug 修复: 微信离线时置顶的醒目提示条。"""
+        p = palette
+        t = TOKENS
+        banner = QLabel("⚠ 微信未运行 · 以下为历史数据 (不会更新)")
+        banner.setObjectName("offline_banner")
+        banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        banner.setStyleSheet(
+            f"QLabel#offline_banner {{ background-color: {p.bg_elevated}; "
+            f"color: {p.yellow}; border: 1px solid {p.border_strong}; "
+            f"border-radius: {t.r_sm}; padding: 8px; font-size: {t.fs_sm}px; "
+            f"font-weight: {t.fw_medium}; }}"
+        )
+        self._add_widget_to_list(banner)
+
+
+__all__ = ["ListRenderer", "RenderCallbacks", "RenderContext"]

@@ -5,6 +5,39 @@ All notable changes to **思路 Silo** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.2.0] — 2026-06-20
+
+### 🏗️ 渐进式架构重构 (第一步): 从 main_window 拆出渲染层
+
+`ui/main_window.py` 是 1522 行的上帝对象 (52 方法, 8 个职责簇混在一起)。
+本次拆出**渲染层 ~400 行**作为第一步, 为后续拆 UI 构建层 / 离线监控 / 概览面板铺路。
+设计见 `docs/superpowers/specs/2026-06-20-main-window-render-extract-design.md`。
+
+- **新增 `ui/list_renderer.py`** (479 行, `ListRenderer` + `RenderContext` + `RenderCallbacks`):
+  待办 / 文件 / 会话三个 tab 的列表渲染逻辑集中点。通过显式契约解耦——
+  `RenderContext` 打包纯数据 (repo/palette/视图状态), `RenderCallbacks` 打包
+  用户操作回调 (清除筛选/刷新/启动微信/新增待办), renderer 持有 MainWindow 传入的
+  `todo_action` / `file_action` **信号引用** (不自行声明, 保证 `app.py` 连接不动)。
+  持有 `self._stack` (QStackedWidget) 而非单个 layout, 因每 tab 有独立页。
+- **`main_window.py` 瘦身 1522 → 1167 行** (-355, -23%): 搬走 16 个渲染方法
+  (`_render_todos/_files/_sessions` + `_make_file_row/_meta_row/_add_todo_card` +
+  `_add_empty_state/_section/_offline_banner/_skeletons` + `_clear_list`/
+  `_current_content_layout`/`_delete_sublayout`/`_add_widget_to_list` +
+  `_filter_meta`/`_on_postpone`/`_on_file_action`)。`_refresh_display_impl`
+  改为构造 ctx + cb 委托 `self._renderer.render_*(ctx, cb)`, 概览/状态栏计数留原处。
+- **初始化顺序修复**: renderer 必须在首次 `_refresh_display()` 之前就绪 (否则
+  `_refresh_display_impl` 访问 `self._renderer` 抛 AttributeError, 被外层
+  try/except 静默吞掉导致首帧渲染失败)。已调整 `__init__` 把 renderer 装配
+  提前到 `_build_ui` 之后、首次刷新之前。
+
+### 🧪 测试 (渲染层从 0% 覆盖起步)
+
+- **新增 `tests/ui/test_list_renderer.py`** (15 测试): 空态/有数据/筛选/搜索/
+  无匹配/离线 banner+灰显/卡片信号转发/推迟 emit/文件行/文件动作 emit/
+  会话行/_filter_meta/连续渲染不残留。用临时 Repository 喂真实数据, 断言
+  layout widget 数量与类型, pytest-qt `qtbot` fixture。
+- **571 → 586** (+15), ruff 全绿, MainWindow 实例化 + 3 tab 渲染烟测无异常。
+
 ## [4.1.0] — 2026-06-20
 
 ### 🆓 无依赖可用性: Silo 在无微信/无 LLM 时也能独立工作
