@@ -35,6 +35,9 @@ _TIME_STRIP_RE = re.compile(
     r"(?:上午|下午|晚上|中午|早上|凌晨)?\s*\d{1,2}\s*[:：点]\s*\d{0,2}\s*(?:分)?)"
 )
 _FILLER_RE = re.compile(r"^(请|麻烦|帮我|帮忙|记得|提醒我|需要|要|todo[:：]?)\s*", re.IGNORECASE)
+# 时间词位于开头时连同尾随空格/分隔符一并去除, 避免留下孤立的前导动词
+# (如 "周五交季度报告" -> "交季度报告" 而非干净的 "交季度报告" 前留空格)。
+_LEADING_TIME_RE = re.compile(rf"^\s*(?:{_TIME_STRIP_RE.pattern})\s*[:：、，,\s]*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,8 +86,17 @@ def _coerce_priority(
 
 
 def _clean_title(text: str) -> str:
-    title = _TIME_STRIP_RE.sub(" ", text)
-    title = _FILLER_RE.sub("", title.strip())
+    title = text.strip()
+    # 反复剥离前导"时间词 + 客套词", 直到稳定 (最多 5 轮)。
+    # 两者可能交替出现: "提醒我明天开会" (客套→时间), "明天10点交报告" (时间→时间),
+    # "请帮忙回复" (客套→客套)。单次替换会漏掉第二轮。
+    for _ in range(5):
+        new = _LEADING_TIME_RE.sub("", title).strip()
+        new = _FILLER_RE.sub("", new).strip()
+        if new == title:
+            break
+        title = new
+    # 折叠多余空白 + 去除首尾标点
     title = re.sub(r"\s+", " ", title).strip(" ,，。.;；:：")
     return title or text.strip()
 

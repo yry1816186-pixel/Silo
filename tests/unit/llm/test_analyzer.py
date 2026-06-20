@@ -357,6 +357,90 @@ def test_analyzer_rule_fallback_extracts_private_direct_request(repo: Repository
     assert "合同" in result.todos[0].title
 
 
+def _rule_analyze(
+    text: str,
+    *,
+    is_group: bool,
+    chat: str = "c1",
+    repo: Repository,
+    sender: str = "同事",
+) -> AnalysisResult:
+    """辅助: 用不可用 provider (纯规则兜底) 跑单条消息分析。"""
+    provider = _MockProvider(available=False)
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="f1",
+            timestamp=100,
+            chat_id=chat,
+            chat_display=chat,
+            sender_id="s1",
+            sender_display=sender,
+            msg_type=MessageType.TEXT,
+            text=text,
+        )
+    ]
+    win = ChatWindow(chat_id=chat, chat_display=chat, is_group=is_group, messages=msgs)
+    return analyzer.analyze([win], repo)
+
+
+@pytest.mark.unit
+def test_rule_fallback_at_me_in_group_is_targeted(repo: Repository) -> None:
+    """群聊里 @我 的强请求应被提取 (等同私聊), 即使无显式截止时间。"""
+    result = _rule_analyze("@我 这版上线后写个复盘文档哈", is_group=True, repo=repo)
+    assert len(result.todos) == 1
+    assert "复盘" in result.todos[0].title
+
+
+@pytest.mark.unit
+def test_rule_fallback_group_no_at_is_conservative(repo: Repository) -> None:
+    """群聊无 @ 时, 普通闲聊不应被提成待办 (保守策略)。"""
+    result = _rule_analyze("大家这周末有什么安排吗", is_group=True, repo=repo)
+    assert len(result.todos) == 0
+
+
+@pytest.mark.unit
+def test_rule_fallback_urgent_words_get_high_priority(repo: Repository) -> None:
+    """含紧急词 (尽快) 的请求即使无紧迫截止时间也应高优先级。"""
+    result = _rule_analyze("尽快把上周的报销单贴给我", is_group=False, repo=repo)
+    assert len(result.todos) == 1
+    assert "报销" in result.todos[0].title
+    assert result.todos[0].priority == 1  # HIGH
+
+
+@pytest.mark.unit
+def test_rule_fallback_question_is_not_todo(repo: Repository) -> None:
+    """疑问句 ("有人知道...吗") 即使含时间词也不应提成待办。"""
+    result = _rule_analyze("有人知道下周放假安排吗", is_group=True, repo=repo)
+    assert len(result.todos) == 0
+
+
+@pytest.mark.unit
+def test_rule_fallback_scans_all_messages_not_just_important(repo: Repository) -> None:
+    """LLM 关闭时规则兜底扫描全部消息, 简短明确的请求不因重要性低被丢弃。"""
+    # "记得回来吃饭" 是简短低分消息, 但 @我 + 记得 + 周末 是明确的待办
+    result = _rule_analyze("@我 周末记得回来吃饭", is_group=True, repo=repo)
+    assert len(result.todos) == 1
+
+
+@pytest.mark.unit
+def test_rule_fallback_pr_merge_request(repo: Repository) -> None:
+    """英文混排 "把PR合并了" + 今晚截止 应被识别为高优待办。"""
+    result = _rule_analyze("今晚之前把PR合并了, 卡release", is_group=False, repo=repo)
+    assert len(result.todos) == 1
+    assert result.todos[0].priority == 1  # 今晚 -> 高优
+
+
+@pytest.mark.unit
+def test_rule_fallback_english_review_by_eod(repo: Repository) -> None:
+    """英文委婉请求 '@me can you review my PR by EOD?' 应被提取。"""
+    result = _rule_analyze("@me can you review my PR by EOD?", is_group=True, repo=repo)
+    assert len(result.todos) == 1
+    assert result.todos[0].priority == 1
+
+
 @pytest.mark.unit
 def test_analyzer_rule_fallback_handles_meeting_phrase(repo: Repository) -> None:
     """规则兜底应识别"开个会"这类口语会议请求。"""

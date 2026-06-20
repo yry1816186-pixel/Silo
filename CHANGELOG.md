@@ -5,6 +5,56 @@ All notable changes to **思路 Silo** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.5.0] — 2026-06-20
+
+### 🎯 智能准确性: 规则兜底 F1 66.7% → 100% (golden set 17→30)
+
+这是产品命脉——待办提取在无 LLM 时也不能漏。原 golden set 17 条 (规则基线
+F1=100%) 看似完美, 实则样本过浅。扩充到 30 条真实场景后规则兜底立刻暴露
+6 类缺陷, 全部修复, 最终 F1 回到 100%。
+
+**架构层根因修复 (`analyzer.py`):**
+- **规则兜底扫描全部消息**: 原实现规则兜底只看"高重要性"过滤后的消息, 导致
+  简短但明确的请求 (如 "@我 周末记得回来吃饭") 因重要性评分不足被整条丢弃
+  (漏提)。规则评估极轻量, 不需要重要性预过滤——LLM 关闭时改为扫描所有窗口
+  的全部消息。这是最大的召回提升来源。
+- **群聊 @我 = 强定向请求**: 群聊里被 `@我`/`@me` 等同私聊, 即使无显式截止
+  时间也应提取 (新增 `_AT_ME_RE`)。无 @ 的群聊保持保守, 避免把面向所有人的
+  闲聊误提。
+
+**规则词库强化 (`_FALLBACK_*`):**
+- 动作词 +合并/写个/贴给我/贴我/review/merge (覆盖 "把PR合并了"/"写个复盘文档"/
+  "贴给我" 等真实请求)。
+- 截止词 +下个月/下月/周末/EOD (覆盖 "下个月5号"/"周末记得" 等)。
+- 强请求 +PR合并/写个文档/贴给我/can you/could you (覆盖英文委婉请求)。
+- 紧急词独立成 `_FALLBACK_URGENT_WORDS_RE` (尽快/马上/urgent/asap), 出现即高优
+  (即使无紧迫截止时间, 如 "尽快把报销单贴给我")。`_fallback_priority` 新增
+  `text` 参数据此提优。
+- 否定词扩展疑问句: 有人知道/谁知道/什么...吗/有没有...吗 (排除 "有人知道下周
+  放假安排吗" 这类纯询问, 避免误提)。
+
+### 📝 标题清洗质量 (quick_add)
+
+- **迭代剥离**: `_clean_title` 从单次替换改为最多 5 轮迭代, 解决时间词与客套词
+  交替出现 ("提醒我明天开会" / "明天10点交报告") 时单次替换漏剥第二轮的问题。
+- **开头时间词干净剥离**: 新增 `_LEADING_TIME_RE` 在剥离开头时间词时一并吃掉
+  尾随分隔符, 避免 "周五交季度报告" → " 交季度报告" (前留孤立空格/动词)。
+- 11 条参数化测试覆盖: 时间词/客套词/交替多层/英文/空值。
+
+### 🧹 质量收尾
+
+- **mypy 全绿**: `paths.py` 的 `sys.platform == "darwin"` unreachable 是 mypy 在
+  win32 上推断的误报 (跨平台代码必须保留), 加入 per-module override 豁免。
+- **common.py 死变量**: `p = palette or (TOKENS and None)  # noqa: F841` 占位变量
+  删除 (Toast 全程用 QSS, palette 参数仅为 API 一致性)。
+
+### 🧪 测试
+
+- **新增 +18**: `test_analyzer.py` +7 (@我定向/紧急词/疑问否定/全消息扫描/PR/
+  英文review/无@保守), `test_quick_add.py` +11 (标题清洗参数化)。
+- **595 → 613**, mypy 全绿 (77 文件 0 错误), ruff 全绿, eval golden set
+  30 条规则基线 **F1=100% / P=100% / R=100%**。
+
 ## [4.4.0] — 2026-06-20
 
 ### 🏗️ 渐进式架构重构 (第三步): 命令面板 action 列表提取

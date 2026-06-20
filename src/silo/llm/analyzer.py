@@ -43,31 +43,45 @@ log = logging.getLogger(__name__)
 
 _FALLBACK_ACTION_RE = re.compile(
     r"(请|麻烦|记得|需要|务必|帮我|安排|提交|完成|处理|确认|回复|发送|发我|发给我|"
-    r"上传|报名|缴费|开会|准备|整理|更新|同步|交一下|交(报告|作业|材料|表|报名表|论文|文件)|"
-    r"开个会|开会|会议|submit|send|reply|confirm|finish|complete)",
+    r"上传|报名|缴费|开会|准备|整理|更新|同步|交一下|"
+    r"交(报告|作业|材料|表|报名表|论文|文件|房租|房租|稿)|"
+    r"开个会|开会|会议|合并|写个|写一份|贴给我|贴我|"
+    r"submit|send|reply|confirm|finish|complete|review|merge)",
     re.IGNORECASE,
 )
 _FALLBACK_DUE_RE = re.compile(
-    r"(今天|今晚|明天|明晚|后天|大后天|本周|这周|下周|周[一二三四五六日天]|"
-    r"星期[一二三四五六日天]|礼拜[一二三四五六日天]|月底|年底|截止|ddl|"
+    r"(今天|今晚|明天|明晚|后天|大后天|本周|这周|下周|下个月|下月|"
+    r"周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|"
+    r"月底|年底|周末|截止|ddl|"
     r"\d{1,2}\s*[月/\-\.]\s*\d{1,2}\s*[日号]?|"
-    r"\d{1,2}\s*[:：点]\s*\d{0,2}|before|by\s+\w+|due)",
+    r"\d{1,2}\s*[:：点]\s*\d{0,2}|before|by\s+\w+|due|eod)",
     re.IGNORECASE,
 )
 _FALLBACK_NEGATIVE_RE = re.compile(
     r"(不用|无需|不需要|不要|取消|忽略|已完成|已经处理|收到|好的|ok|OK|"
+    r"有人知道|谁知道|有人了解|有人有|请问.{0,8}(吗|么|\?)|"
+    r"什么.{0,12}(吗|么|\?)|有没有.{0,8}(吗|么|\?)|"
     r"别\s*(?:做|发|发送|交|提交|处理|确认|回复|上传|报名|缴费|开会|准备|"
     r"整理|更新|同步|管|弄|改|催|提醒|安排|去|去了|再|了))"
 )
 _FALLBACK_NEGATIVE_EXCEPTION_RE = re.compile(r"(不要忘|别忘|别忘了|别忘记|请勿忘)")
 _FALLBACK_STRONG_DIRECT_RE = re.compile(
-    r"(发给我|发我|给我看|回复我|确认一下|处理一下|看一下|"
-    r"把.{0,24}(合同|报告|材料|文件|表|报名表|论文|设计稿).{0,12}(发|发送|交|提交|给我)|"
-    r"send\s+me|send\s+the|please\s+submit|please\s+send)",
+    r"(发给我|发我|给我看|回复我|确认一下|处理一下|看一下|贴给我|贴我|"
+    r"把.{0,24}(合同|报告|材料|文件|表|报名表|论文|设计稿|报销).{0,12}(发|发送|交|提交|给我|贴)|"
+    r"把.{0,20}(PR|代码|分支).{0,8}(合并|merge)|"
+    r"写个.{0,12}(文档|方案|总结|复盘|说明)|"
+    r"send\s+me|send\s+the|please\s+submit|please\s+send|can\s+you\s+\w+|could\s+you)",
     re.IGNORECASE,
 )
 _FALLBACK_URGENT_DUE_RE = re.compile(
     r"(今天|今晚|明天|明晚|上午|下午|晚上|\d{1,2}\s*[:：点]|today|tonight|tomorrow|eod|by\s+tomorrow)",
+    re.IGNORECASE,
+)
+# 群聊里被 @ (中文 @我/@昵称 / 英文 @me) 视为强定向请求, 等同私聊。
+_AT_ME_RE = re.compile(r"@\s*(?:我|me)\b", re.IGNORECASE)
+# 紧急词: 出现即默认高优先级 (与截止时间无关, 如 "尽快把报销单贴给我")。
+_FALLBACK_URGENT_WORDS_RE = re.compile(
+    r"(尽快|马上|立刻|立即|加急|紧急|急|urgent|asap|immediately)",
     re.IGNORECASE,
 )
 
@@ -327,6 +341,17 @@ class Analyzer:
                         self_username=self_username,
                     )
                 )
+        elif not llm_enabled:
+            # LLM 关闭且无"高重要性"会话通过过滤时, 规则兜底仍要扫描所有窗口的
+            # 全部消息 — 否则简短但明确的请求 (如 "@我 周末记得回来吃饭") 会因
+            # 重要性评分不足被丢弃, 导致漏提。规则评估很轻量, 不需要重要性预过滤。
+            for win in windows:
+                if not win.messages:
+                    continue
+                all_pairs = [(m, 50.0) for m in win.messages]
+                result.todos.extend(
+                    self._rule_extract_todos(win, all_pairs, self_username=self_username)
+                )
 
         log.info(
             "分析完成: %d会话分析, %d跳过, +%d待办 +%d文件 (LLM=%s)",
@@ -393,7 +418,7 @@ class Analyzer:
                     source_sender_id=msg.sender_id,
                     extracted_from_msg_fp=msg.fingerprint,
                     source_msg_ts=msg.timestamp,
-                    priority=self._fallback_priority(score, due_hint),
+                    priority=self._fallback_priority(score, due_hint, text=text),
                     due_hint=due_hint,
                     confidence=max(0.45, min(0.78, score / 100.0 * 0.8)),
                 )
@@ -408,16 +433,21 @@ class Analyzer:
             return False
         if _FALLBACK_ACTION_RE.search(text) and _FALLBACK_DUE_RE.search(text):
             return True
-        # 私聊里 "把合同发给我看一下" 这类强请求即使没有显式截止时间也应保留。
-        # 群聊无 @/明确对象时仍保持保守, 避免把面向所有人的闲聊都提成待办。
-        return not is_group and bool(
+        # 群聊里被 @ (中文 @我 / 英文 @me) 等同于私聊的强定向请求: 即使没有
+        # 显式截止时间也应保留。无 @ 的群聊保持保守, 避免把面向所有人的闲聊提成待办。
+        targeted = bool(not is_group or _AT_ME_RE.search(text))
+        return targeted and bool(
             _FALLBACK_ACTION_RE.search(text) and _FALLBACK_STRONG_DIRECT_RE.search(text)
         )
 
     @staticmethod
-    def _fallback_priority(score: float, due_hint: str) -> int:
-        """规则兜底优先级: 明确当天/明天/具体时点默认高优先级。"""
-        if score >= 75 or _FALLBACK_URGENT_DUE_RE.search(due_hint):
+    def _fallback_priority(score: float, due_hint: str, *, text: str = "") -> int:
+        """规则兜底优先级: 紧急词 / 明确当天-明天-具体时点 / 高分 默认高优先级。"""
+        if (
+            score >= 75
+            or _FALLBACK_URGENT_DUE_RE.search(due_hint)
+            or (text and _FALLBACK_URGENT_WORDS_RE.search(text))
+        ):
             return 1
         return 2
 

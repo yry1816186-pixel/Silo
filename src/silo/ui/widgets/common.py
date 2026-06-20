@@ -360,7 +360,7 @@ class Toast(QFrame):
         super().__init__(parent)
         self.setObjectName("toast")
         self.setProperty("severity", severity)
-        p = palette or (TOKENS and None)  # noqa: F841  # 仅占位, 实际用 QSS
+        _ = palette  # Toast 全程用 QSS 主题, palette 参数仅为 API 一致性保留
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(14, 10, 12, 10)
