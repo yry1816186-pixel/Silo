@@ -139,7 +139,7 @@ def test_wire_refresh_connects_without_error(qapp) -> None:
 
 
 @pytest.mark.unit
-def test_setup_quit_handler_connects_aboutToQuit(qapp) -> None:
+def test_setup_quit_handler_connects(qapp) -> None:
     """setup_quit_handler 连接 aboutToQuit 不抛。"""
     app = MagicMock()
     components = {"settings": MagicMock()}

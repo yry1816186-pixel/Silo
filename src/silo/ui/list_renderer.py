@@ -324,6 +324,8 @@ class ListRenderer:
         handled_btn = QPushButton("✓ 已处理")
         handled_btn.setObjectName("primary")
         handled_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        handled_btn.setAccessibleName(f"标记已处理: {file_item.file_name or '文件'}")
+        handled_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         handled_btn.clicked.connect(
             lambda checked=False, fid=file_item.id or 0: self._on_file_action(fid, "handled")
         )
@@ -332,6 +334,8 @@ class ListRenderer:
         dismiss_btn = QPushButton("忽略")
         dismiss_btn.setObjectName("ghost")
         dismiss_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        dismiss_btn.setAccessibleName(f"忽略文件提醒: {file_item.file_name or '文件'}")
+        dismiss_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         dismiss_btn.clicked.connect(
             lambda checked=False, fid=file_item.id or 0: self._on_file_action(fid, "dismissed")
         )

@@ -154,6 +154,8 @@ class TodoCard(QFrame):
         done_btn = QPushButton("✓ 完成")
         done_btn.setObjectName("primary")
         done_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        done_btn.setAccessibleName(f"标记完成: {self.todo.title}")
+        done_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         done_btn.setStyleSheet(
             f"QPushButton#primary {{ background-color: {p.green}; color: {p.text_on_accent}; "
             f"border: none; border-radius: {t.r_xs}; padding: 5px 14px; "
@@ -170,6 +172,8 @@ class TodoCard(QFrame):
             view_btn = QPushButton("💬 原文")
             view_btn.setObjectName("ghost")
             view_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            view_btn.setAccessibleName(f"查看原文上下文: {self.todo.title}")
+            view_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             view_btn.clicked.connect(lambda: self.view_context_clicked.emit(todo_id))
             row.addWidget(view_btn)
 
@@ -178,7 +182,9 @@ class TodoCard(QFrame):
         more_btn.setObjectName("ghost")
         more_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         more_btn.setFixedWidth(32)
-        more_btn.setToolTip("更多操作")
+        more_btn.setToolTip("更多操作 (复制 / 推迟 / 忽略)")
+        more_btn.setAccessibleName(f"更多操作: {self.todo.title}")
+        more_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         more_btn.clicked.connect(
             lambda checked: self._show_menu_at(more_btn.mapToGlobal(QPoint(0, more_btn.height())))
         )

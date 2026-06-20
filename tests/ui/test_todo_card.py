@@ -91,3 +91,31 @@ def test_qt_mouse_button_enum_is_valid() -> None:
     """
     assert Qt.MouseButton.LeftButton is not None
     assert hasattr(Qt.MouseButton, "LeftButton")
+
+
+# ---- 4.8.0: 无障碍 (accessibleName + 焦点策略) ----
+
+
+@pytest.mark.unit
+def test_action_buttons_have_accessible_names(card: TodoCard) -> None:
+    """操作按钮必须有 accessibleName (屏幕阅读器不会只读 "button")。"""
+    from PySide6.QtWidgets import QPushButton
+
+    buttons = card.findChildren(QPushButton)
+    assert buttons, "应至少有一个操作按钮"
+    with_name = [b for b in buttons if b.accessibleName()]
+    assert len(with_name) >= 2
+    # accessibleName 应包含待办标题 (让读屏器念出 "标记完成: 测试待办")
+    assert all("测试待办" in b.accessibleName() for b in with_name)
+
+
+@pytest.mark.unit
+def test_action_buttons_are_keyboard_focusable(card: TodoCard) -> None:
+    """操作按钮必须可键盘聚焦 (StrongFocus, Tab 可达)。"""
+    from PySide6.QtWidgets import QPushButton
+
+    buttons = card.findChildren(QPushButton)
+    assert buttons, "应至少有一个操作按钮"
+    # 排除 NoFocus (0) 的; StrongFocus/TabFocus/ClickFocus 都允许键盘访问
+    non_focusable = [b for b in buttons if b.focusPolicy() == Qt.FocusPolicy.NoFocus]
+    assert not non_focusable, f"存在不可键盘聚焦的按钮: {[b.text() for b in non_focusable]}"

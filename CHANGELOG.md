@@ -5,6 +5,39 @@ All notable changes to **思路 Silo** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.8.0] — 2026-06-20
+
+### ♿ UI/UX: 操作按钮无障碍 (屏幕阅读器 + 键盘可达)
+
+TodoCard 与文件行的操作按钮 (✓完成 / 💬原文 / ⋯更多 / ✓已处理 / 忽略) 原本
+只有图标 Emoji, 无 `accessibleName` — 屏幕阅读器只能念 "button", 键盘用户也
+难定位。本次补全无障碍属性。
+
+- **`todo_card.py`**: 完成/原文/更多 三个按钮各加 `setAccessibleName`
+  (含待办标题, 如 "标记完成: 交季度报告") + `setFocusPolicy(StrongFocus)`
+  (Tab 可达)。"更多"按钮 tooltip 补全 "复制 / 推迟 / 忽略"。
+- **`list_renderer.py`**: 已处理/忽略 按钮加 accessibleName (含文件名) + StrongFocus。
+- **`test_todo_card.py` +2**: 操作按钮必须有 accessibleName (≥2 个, 含待办标题);
+  所有按钮焦点策略非 NoFocus (键盘可达)。
+
+### 🏗️ 性能/稳定性审计结论 (无实际缺陷, 记录留档)
+
+全量审计启动链路 / 并发 / 错误恢复, 确认架构已稳固:
+- **冷启动无阻塞**: `_ensure_wechat_for_refresh` / `_ensure_llm_backend_running`
+  均非阻塞 (原 15s 就绪等待循环已移除, 改 Popen 立即返回 + UI 后台探测追踪)。
+- **并发正确**: Scheduler 用 `RLock` + 独立 `refresh_lock` (重叠保护), `_loop`
+  用 `_stop_event.wait` 分片 sleep 可快速响应 stop, `stop()` 带 join timeout。
+- **错误恢复完备**: LLM gateway 有重试 + 指数退避 + 分类异常 (429/timeout/auth/
+  empty/context-window 各自处理), `except Exception` 不吞 `KeyboardInterrupt`/
+  `SystemExit` (BaseException 子类)。
+- 无需改动, 记录结论防止未来误判。
+
+### 🧹 质量
+
+- ruff 修复 test_app_wiring 的 N802 (test_setup_quit_handler_connects_aboutToQuit
+  → ..._connects)。
+- **625 → 627** (+2 无障碍测试), mypy 全绿 (78 文件), ruff 全绿, eval F1=100%。
+
 ## [4.7.0] — 2026-06-20
 
 ### 🏗️ 渐进式架构重构 (第五步): app.run_app 拆出 app_wiring.py
