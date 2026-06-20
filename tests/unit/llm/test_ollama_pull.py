@@ -65,7 +65,9 @@ def test_pull_model_parses_stream_and_reports_progress(monkeypatch) -> None:
     )
 
     ok = pull_model(
-        "http://localhost:11434", "test-model", on_progress=lambda c, t: progress_calls.append((c, t))
+        "http://localhost:11434",
+        "test-model",
+        on_progress=lambda c, t: progress_calls.append((c, t)),
     )
     assert ok is True
     assert len(progress_calls) >= 2
@@ -241,7 +243,9 @@ def test_recommend_models_cloud_returns_all(monkeypatch) -> None:
 @pytest.mark.unit
 def test_pick_best_prefers_installed(monkeypatch) -> None:
     """已装模型中有推荐的 → 用已装的 (质量最高那个), 不重下。"""
-    monkeypatch.setattr(llm_models, "list_ollama_models", lambda host, timeout=3.0: ["qwen2.5:3b-instruct"])
+    monkeypatch.setattr(
+        llm_models, "list_ollama_models", lambda host, timeout=3.0: ["qwen2.5:3b-instruct"]
+    )
     monkeypatch.setattr(llm_models, "get_device_vram_gb", lambda: 0)
     monkeypatch.setattr(llm_models, "get_device_ram_gb", lambda: 8)
     monkeypatch.setattr(llm_models, "detect_device_tier", lambda: "mid")
@@ -255,7 +259,9 @@ def test_pick_best_prefers_installed(monkeypatch) -> None:
 @pytest.mark.unit
 def test_pick_best_returns_recommended_first_when_none_installed(monkeypatch) -> None:
     """没装任何推荐模型 → 返回推荐第一 (需要下载)。"""
-    monkeypatch.setattr(llm_models, "list_ollama_models", lambda host, timeout=3.0: ["some-other-model"])
+    monkeypatch.setattr(
+        llm_models, "list_ollama_models", lambda host, timeout=3.0: ["some-other-model"]
+    )
     monkeypatch.setattr(llm_models, "get_device_vram_gb", lambda: 0)
     monkeypatch.setattr(llm_models, "get_device_ram_gb", lambda: 16)
     monkeypatch.setattr(llm_models, "detect_device_tier", lambda: "high")

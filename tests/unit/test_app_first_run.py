@@ -139,7 +139,9 @@ def test_assemble_components_passes_extra_fields_to_datasource(tmp_path: Path) -
         components = assemble_components(settings)
         ds = components["data_sources"][0]
         assert ds.db_dir == str(tmp_path), f"db_dir 丢失: {ds.db_dir!r}"
-        assert ds.passphrase_hex == passphrase, f"passphrase_hex 丢失: len={len(ds.passphrase_hex or '')}"
+        assert ds.passphrase_hex == passphrase, (
+            f"passphrase_hex 丢失: len={len(ds.passphrase_hex or '')}"
+        )
     finally:
         os.environ.pop("SILO_DEV", None)
         paths.reset_path_cache()

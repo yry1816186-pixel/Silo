@@ -38,6 +38,9 @@ from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -48,6 +51,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QStackedWidget,
     QTabBar,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -147,6 +151,55 @@ class _OfflineProbe(QThread):
             running = False
         # Signal 发射是线程安全的, Qt 会队列到主线程
         self.finished_signal.emit(bool(running))
+
+
+class _QuickAddDialog(QDialog):
+    """快速新增待办对话框。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("新增待办")
+        self.setMinimumWidth(420)
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self._title = QLineEdit()
+        self._title.setPlaceholderText("例如: 明天10点交报告")
+        form.addRow("内容:", self._title)
+
+        self._due = QLineEdit()
+        self._due.setPlaceholderText("留空则从内容自动识别")
+        form.addRow("截止:", self._due)
+
+        self._priority = QComboBox()
+        self._priority.addItem("自动", "")
+        self._priority.addItem("高", "high")
+        self._priority.addItem("中", "medium")
+        self._priority.addItem("低", "low")
+        form.addRow("优先级:", self._priority)
+
+        self._detail = QTextEdit()
+        self._detail.setPlaceholderText("补充说明")
+        self._detail.setFixedHeight(84)
+        form.addRow("说明:", self._detail)
+
+        layout.addLayout(form)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def values(self) -> tuple[str, str, str, str]:
+        return (
+            self._title.text().strip(),
+            self._detail.toPlainText().strip(),
+            self._due.text().strip(),
+            str(self._priority.currentData() or ""),
+        )
 
 
 class MainWindow(QMainWindow):
@@ -420,6 +473,12 @@ class MainWindow(QMainWindow):
         self._theme_btn.clicked.connect(self._cycle_theme)
         h.addWidget(self._theme_btn)
 
+        self._quick_add_btn = IconButton(
+            "plus", size=t.icon_md, palette=self.palette, tooltip="新增待办"
+        )
+        self._quick_add_btn.clicked.connect(self._open_quick_add)
+        h.addWidget(self._quick_add_btn)
+
         self._refresh_btn = IconButton(
             "refresh", size=t.icon_md, palette=self.palette, tooltip="立即刷新 (Ctrl+R)"
         )
@@ -624,6 +683,14 @@ class MainWindow(QMainWindow):
 
         actions = [
             CommandAction(
+                id="quick-add",
+                title="新增待办",
+                hint="手动记录一条事项",
+                group="操作",
+                icon="plus",
+                run=self._open_quick_add,
+            ),
+            CommandAction(
                 id="refresh",
                 title="立即刷新",
                 hint="重新拉取消息并分析",
@@ -717,7 +784,13 @@ class MainWindow(QMainWindow):
         """应用当前主题的 QSS。"""
         self.setStyleSheet(generate_qss(self.palette))
         # v4: SVG 图标按钮随主题重着色
-        for btn in (self._theme_btn, self._refresh_btn, self._ai_btn, self._settings_btn):
+        for btn in (
+            self._theme_btn,
+            self._quick_add_btn,
+            self._refresh_btn,
+            self._ai_btn,
+            self._settings_btn,
+        ):
             with contextlib.suppress(Exception):  # 主题重着色失败不影响 QSS 应用
                 btn.update_palette(self.palette)
 
@@ -1011,8 +1084,8 @@ class MainWindow(QMainWindow):
                     "empty-todos",
                     "暂无待办",
                     "当前没有需要处理的事项。",
-                    action_text="立即刷新",
-                    on_action=self._on_refresh_clicked,
+                    action_text="新增待办",
+                    on_action=self._open_quick_add,
                 )
             return
 
@@ -1316,6 +1389,34 @@ class MainWindow(QMainWindow):
         except Exception:
             log.exception("AI 助手对话框打开失败")
             self._toast_host.show("AI 助手打开失败", severity="error")
+
+    def _open_quick_add(self) -> None:
+        """打开快速新增待办对话框。"""
+        dlg = _QuickAddDialog(self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        title, detail, due, priority = dlg.values()
+        if not title:
+            self._toast_host.show("待办内容不能为空", severity="warning")
+            return
+        try:
+            from silo.core.quick_add import create_quick_todo
+
+            result = create_quick_todo(
+                self.repo,
+                title,
+                detail=detail,
+                due_hint=due,
+                priority=priority or None,
+            )
+            if result.added:
+                self._refresh_display()
+                self._toast_host.show(f"已新增: {result.title}", severity="success")
+            else:
+                self._toast_host.show("待办已存在", severity="info")
+        except Exception:
+            log.exception("快速新增待办失败")
+            self._toast_host.show("新增待办失败", severity="error")
 
     def _open_settings(self) -> None:
         """打开设置对话框。"""

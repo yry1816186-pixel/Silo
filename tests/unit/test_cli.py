@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
+from pathlib import Path
+
 import pytest
 
 from silo.cli import build_parser, dispatch
+from silo.cli.dev import cmd_eval
 
 
 @pytest.mark.unit
@@ -16,7 +20,9 @@ def test_no_args_defaults_to_run() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("cmd", ["init", "status", "refresh", "doctor", "test", "data"])
+@pytest.mark.parametrize(
+    "cmd", ["init", "status", "refresh", "doctor", "add", "test", "eval", "data"]
+)
 def test_subcommands_recognized(cmd: str) -> None:
     """所有子命令都能被解析。"""
     parser = build_parser()
@@ -56,6 +62,44 @@ def test_data_subcommand() -> None:
     args = parser.parse_args(["data", "clear-cache"])
     assert args.cmd == "data"
     assert args.data_cmd == "clear-cache"
+
+
+@pytest.mark.unit
+def test_eval_subcommand_options() -> None:
+    """``eval`` 暴露数据集、真实 LLM 与门槛选项。"""
+    parser = build_parser()
+    args = parser.parse_args(["eval", "--dataset", "x.jsonl", "--real", "--fail-under", "0.8"])
+    assert args.cmd == "eval"
+    assert args.dataset == "x.jsonl"
+    assert args.real is True
+    assert args.fail_under == pytest.approx(0.8)
+
+
+@pytest.mark.unit
+def test_add_subcommand_options() -> None:
+    """``add`` 暴露快速新增待办参数。"""
+    parser = build_parser()
+    args = parser.parse_args(["add", "明天10点交报告", "--priority", "high", "--due", "明天10点"])
+    assert args.cmd == "add"
+    assert args.text == ["明天10点交报告"]
+    assert args.priority == "high"
+    assert args.due == "明天10点"
+
+
+@pytest.mark.unit
+def test_eval_missing_dataset_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """``silo eval`` 不应在数据集缺失时给出假阳性。"""
+    missing_dataset = tmp_path / "missing-eval-dataset.jsonl"
+    rc = cmd_eval(
+        argparse.Namespace(
+            dataset=str(missing_dataset),
+            real=False,
+            fail_under=0.0,
+        )
+    )
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert "评测数据集不存在" in captured.err
 
 
 @pytest.mark.unit

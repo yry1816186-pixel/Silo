@@ -175,6 +175,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print("\n⚠️ 发现问题:")
         for i, issue in enumerate(issues, 1):
             print(f"  {i}. {issue}")
+        print("\n建议:")
+        print("  - 先用 `silo add 明天10点交报告` 验证本地待办链路")
+        print("  - 用 `silo setup` 自动配置微信数据源")
+        print("  - 用 `silo eval --fail-under 0.95` 回归待办提取准确性")
         return 1
     print("\n✓ 一切就绪")
+    print("提示: `silo add 明天10点交报告` 可在无微信/无模型时直接记录待办。")
     return 0

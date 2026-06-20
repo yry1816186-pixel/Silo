@@ -528,7 +528,6 @@ def _switch_model_in_settings(settings: SiloSettings, new_model: str) -> None:
         log.debug("持久化新模型名失败 (内存已更新)", exc_info=True)
 
 
-
 def _warmup_llm_model(provider: object, host: str, model: str) -> None:
     """后台预热: 向 Ollama 发一个极简 chat 请求, 触发模型加载进内存。
 

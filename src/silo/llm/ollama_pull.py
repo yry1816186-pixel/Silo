@@ -89,9 +89,7 @@ def pull_model(
         return False
 
 
-def _consume_pull_stream(
-    resp: Any, model_name: str, on_progress: ProgressCallback | None
-) -> bool:
+def _consume_pull_stream(resp: Any, model_name: str, on_progress: ProgressCallback | None) -> bool:
     """逐行读取 /api/pull 的 NDJSON 流, 解析进度 + 判定成功。
 
     Ollama pull 的流每行是一个 JSON, 典型序列:

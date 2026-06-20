@@ -251,9 +251,7 @@ def recommend_models(provider: str) -> list[ModelInfo]:
         result = gpu_sorted + cpu_sorted
     else:
         # 无独显: 纯按 RAM
-        result = sorted(
-            [m for m in OLLAMA_MODELS if m.ram_gb <= max_ram], key=lambda m: -m.ram_gb
-        )
+        result = sorted([m for m in OLLAMA_MODELS if m.ram_gb <= max_ram], key=lambda m: -m.ram_gb)
     return result
 
 
@@ -275,7 +273,7 @@ def get_device_vram_gb() -> int:
     try:
         if sys.platform == "win32":
             return _vram_windows()
-        if sys.platform == "darwin":  # type: ignore[unreachable]
+        if sys.platform == "darwin":
             return _vram_macos()
         return 0  # Linux 非 NVIDIA 已被 nvidia-smi 覆盖
     except Exception:

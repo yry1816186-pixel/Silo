@@ -44,10 +44,8 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-# 内置 golden set 路径 (随仓库分发, CI 跑)
-DEFAULT_DATASET = (
-    Path(__file__).parent.parent.parent.parent / "tests" / "eval" / "golden" / "messages.jsonl"
-)
+# 内置 golden set 路径 (作为包数据随 wheel/sdist 分发, CI 和安装后均可跑)
+DEFAULT_DATASET = Path(__file__).with_name("eval_data") / "messages.jsonl"
 
 
 @dataclass(frozen=True, slots=True)

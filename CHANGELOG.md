@@ -5,6 +5,63 @@ All notable changes to **思路 Silo** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.0] — 2026-06-20
+
+### 🆓 无依赖可用性: Silo 在无微信/无 LLM 时也能独立工作
+
+针对"必须先配微信 + 拉 Ollama 才能用"的冷启动高墙, 让 Silo 从安装第一秒起
+就是一个**可用的待办工具**, 数据源/模型逐步补齐。
+
+- **`silo add` 快速记录 CLI** (`cli/todo.py` + `core/quick_add.py`):
+  不依赖微信/LLM, 直接写一条待办。自动从自然语言推断截止时间
+  (复用 `core.due_date.parse_due_date`) 与优先级 (紧急词/当天/明天 → 高,
+  本周/下周 → 中)。fingerprint 走 `quick:` 前缀, 与微信来源待办天然隔离。
+  发布 `TODOS_ADDED` 事件, UI 实时刷新。例: `silo add 明天10点交报告`。
+- **`silo eval` 评测 CLI** (`cli/dev.py:cmd_eval` + `llm/eval.py`):
+  golden set 回归测试 CLI 化。默认跑**规则兜底基线** (不消耗模型额度,
+  CI 友好), `--real` 用当前配置的真实 LLM, `--fail-under 0.95` 设 F1 门槛。
+  内置 golden set 从 `tests/eval/golden/` 迁至包内 `llm/eval_data/messages.jsonl`,
+  作为 package-data 随 wheel/sdist 分发 (pyproject 已声明), 安装后也能跑。
+  当前规则基线 **F1 = 100%** (8 正样本 + 9 负样本)。
+- **Agent 本地兜底** (`agent/engine.py:_local_answer`): LLM 不可用
+  (`provider.is_available() == False`) 或调用异常时, 不再返回空, 改为基于
+  repo 现有待办/待处理文件给出可操作回答 (高优计数 + 前 8 条 + 来源卡片)。
+  无数据时引导用户用 `silo add` 或配置数据源。
+- **doctor 可操作建议** (`cli/doctor.py`): 检测出问题时给出三步修复路径
+  (`silo add` 验证本地链路 → `silo setup` 配微信 → `silo eval` 回归准确性),
+  而不是只罗列问题。
+
+### 🎯 提取准确性增强 (规则兜底)
+
+`llm/analyzer.py` 的规则兜底线 (LLM 不可用时的回退路径) 全面试对真实场景:
+
+- **私聊强请求保留** (`_looks_like_rule_todo`): 私聊里 "把合同发给我看一下"
+  这类强请求即使没有显式截止时间也应保留 (新增 `_FALLBACK_STRONG_DIRECT_RE`)。
+  群聊无 @/明确对象时仍保持保守, 避免把面向所有人的闲聊误提为待办。
+- **紧急截止自动高优** (`_fallback_priority`): 规则兜底原本一刀切
+  `score>=75 → 高 else 中`。新增 `_FALLBACK_URGENT_DUE_RE`, 今天/今晚/明天/
+  具体时点 → 高优先级, 呼应 quick_add 的优先级推断。
+- **批量模式 source 越界修复** (`_resolve_source`): LLM 输出的 source 编号
+  缺失或越界时, 原本**保守归到第一个会话** (批量模式下会把待办错误归属)。
+  改为用候选标题/细节在所有批次消息里做 token 重叠匹配, 找证据最强的会话;
+  无任何重叠 (>0) 才退回第一个会话。
+- **"开个会" 清洗**: `_fallback_title` 把 "开个会" 归一为 "开会"。
+
+### 🐛 健康探针与稳定性修复
+
+- **gateway 健康探针假阳性** (`llm/gateway.py`): `reachable = bool(probe.content) or True`
+  是恒真表达式 (逻辑 bug), 即使模型返回空内容也判为可达。改为空内容时
+  报 `EmptyResponseError`, doctor 能正确识别"模型在但实际不可用"的状态。
+
+### 🧪 测试
+
+- **508 → 571** (+63): 新增 `test_quick_add.py` (2) · `test_analyzer.py` (+113 行,
+  覆盖私聊强请求/紧急截止优先级/source 越界匹配) · `test_cli.py` (+46 行,
+  `silo add` / `silo eval` 端到端) · `test_engine.py` (agent 本地兜底) ·
+  `test_eval.py` / `test_gateway.py` / `test_ollama_pull.py` 增量。
+- ruff 全绿; mypy 仅剩 `paths.py` 平台常量 unreachable (win32 上 `darwin`
+  分支, 与本批改动无关, 属 mypy 已知行为)。
+
 ## [4.0.0] — 2026-06-17
 
 ### 🎨 现象级视觉重做 (Notion 温暖中性)

@@ -166,6 +166,11 @@ class AgentEngine:
         if not question.strip():
             return AgentResponse(answer="问题不能为空", error="empty_question")
 
+        if self._provider_unavailable():
+            local = self._local_answer(question, error="provider_unavailable")
+            if local is not None:
+                return local
+
         def _notify(msg: str) -> None:
             if progress:
                 try:
@@ -204,6 +209,10 @@ class AgentEngine:
                 )
             except Exception as e:
                 log.warning("agent LLM 调用失败: %s", e)
+                if not collected_results:
+                    local = self._local_answer(question, error=str(e))
+                    if local is not None:
+                        return local
                 return AgentResponse(
                     answer=self._force_answer(question, collected_results),
                     sources=all_sources,
@@ -320,7 +329,10 @@ class AgentEngine:
     def _force_answer(self, question: str, collected_results: list[str]) -> str:
         """强制回答模式: 把所有已收集的 tool 结果喂给 LLM, 不带 tools。"""
         if not collected_results:
-            return "未找到相关信息。请尝试换个关键词或扩大搜索范围。"
+            local = self._local_answer(question, error="")
+            if local is not None:
+                return local.answer
+            return "未找到相关信息。请先新增待办或配置数据源后刷新。"
 
         context = "\n\n---\n\n".join(collected_results[-3:])  # 最近 3 个结果
         prompt = (
@@ -336,6 +348,83 @@ class AgentEngine:
         except Exception as e:
             log.warning("强制回答失败: %s", e)
             return f"搜索完成但生成回答失败: {e}"
+
+    def _provider_unavailable(self) -> bool:
+        checker = getattr(self.provider, "is_available", None)
+        if checker is None:
+            return False
+        try:
+            return not bool(checker())
+        except Exception:
+            log.debug("agent provider 可用性检测失败", exc_info=True)
+            return True
+
+    def _local_answer(self, question: str, *, error: str) -> AgentResponse | None:
+        """LLM 不可用时的本地答案: 仍能基于现有待办/文件给出可用反馈。"""
+        if self.repo is None:
+            return None
+        try:
+            from silo.core.models import TodoStatus
+
+            todos = self.repo.list_todos(status=(TodoStatus.OPEN,), limit=12)
+            files = self.repo.list_pending_files(limit=8)
+        except Exception:
+            log.debug("agent 本地兜底查询失败", exc_info=True)
+            return None
+
+        q = question.lower()
+        wants_files = any(k in q for k in ("文件", "附件", "file", "document"))
+        lines: list[str] = []
+        sources: list[dict[str, Any]] = []
+        if error:
+            lines.append("当前 AI 模型不可用, 我先用本地数据给你一个可操作的结果。")
+        if wants_files and files:
+            lines.append(f"待处理文件 {len(files)} 个:")
+            for idx, item in enumerate(files[:6], 1):
+                name = item.file_name or "(未命名文件)"
+                meta = " · ".join(p for p in (item.sender, item.source_chat) if p)
+                lines.append(f"{idx}. {name}" + (f" ({meta})" if meta else ""))
+                sources.append(
+                    {
+                        "kind": "file",
+                        "title": name,
+                        "sender": item.sender,
+                        "source_chat": item.source_chat,
+                        "chat": item.source_chat,
+                    }
+                )
+        elif todos:
+            high = [t for t in todos if int(t.priority) == 1]
+            lines.append(f"当前打开待办 {len(todos)} 个, 其中高优先级 {len(high)} 个。")
+            for idx, todo in enumerate(todos[:8], 1):
+                due = f" · {todo.due_hint}" if todo.due_hint else ""
+                source = f" · {todo.source_chat}" if todo.source_chat else ""
+                lines.append(f"{idx}. {todo.title}{due}{source}")
+                sources.append(
+                    {
+                        "kind": "todo",
+                        "title": todo.title,
+                        "source_chat": todo.source_chat,
+                        "chat": todo.source_chat,
+                        "sender": todo.source_sender,
+                    }
+                )
+        elif files:
+            lines.append(f"当前没有打开的待办, 但有 {len(files)} 个待处理文件。")
+            for idx, item in enumerate(files[:6], 1):
+                lines.append(f"{idx}. {item.file_name or '(未命名文件)'}")
+        else:
+            lines.append(
+                "我现在还没有可分析的数据。可以先用顶部加号或 `silo add` 新增待办, "
+                "也可以在设置里配置微信/手动导入后点击刷新。"
+            )
+        return AgentResponse(
+            answer="\n".join(lines),
+            sources=sources,
+            tool_calls_made=0,
+            rounds=0,
+            error=error,
+        )
 
     def _execute_tool(self, name: str, args: dict[str, Any]) -> list[ToolResult]:
         handler = self._tools.get(name)

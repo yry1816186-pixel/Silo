@@ -148,7 +148,11 @@ class LLMGateway:
                     max_tokens=8,
                     timeout=10,
                 )
-                reachable = bool(probe.content) or True
+                if probe.content.strip():
+                    reachable = True
+                else:
+                    error = "EmptyResponseError: health probe returned empty content"
+                    reachable = False
             except Exception as e:
                 error = f"{type(e).__name__}: {e}"
                 reachable = False

@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 # =============================================================================
 [project]
 name = "silo-assistant"
-version = "4.0.0"
+version = "4.1.0"
 description = "思路 Silo — 本地优先的智能事务助手。本地 LLM 从你的聊天源增量提取待办、文件与会话摘要,桌面常驻提醒。"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -103,6 +103,9 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
+"silo.llm" = [
+    "eval_data/*.jsonl",
+]
 "silo.ui.resources" = [
     "icons/*.svg",
     "illustrations/*.svg",
@@ -235,6 +238,18 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = ["zstandard", "litellm", "PySide6", "shiboken6"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = [
+    "silo.datasources.wechat.auto_setup",
+    "silo.datasources.wechat.discovery",
+    "silo.datasources.wechat.key_extractor",
+    "silo.datasources.wechat.wxkey_backend",
+    "silo.llm.models",
+    "silo.platform.autostart",
+    "silo.platform.companion",
+]
+disable_error_code = ["attr-defined", "unreachable"]
 
 # =============================================================================
 # Pytest

@@ -333,6 +333,83 @@ def test_analyzer_rule_fallback_ignores_chatter(repo: Repository) -> None:
 
 
 @pytest.mark.unit
+def test_analyzer_rule_fallback_extracts_private_direct_request(repo: Repository) -> None:
+    """私聊强请求即使没有显式截止时间, 也应作为待办兜底保留。"""
+    provider = _MockProvider(available=False)
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="f1",
+            timestamp=100,
+            chat_id="c1",
+            chat_display="客户",
+            sender_id="s1",
+            sender_display="客户",
+            msg_type=MessageType.TEXT,
+            text="麻烦把合同发给我看一下",
+        ),
+    ]
+    win = ChatWindow(chat_id="c1", chat_display="客户", is_group=False, messages=msgs)
+    result = analyzer.analyze([win], repo)
+    assert len(result.todos) == 1
+    assert "合同" in result.todos[0].title
+
+
+@pytest.mark.unit
+def test_analyzer_rule_fallback_handles_meeting_phrase(repo: Repository) -> None:
+    """规则兜底应识别"开个会"这类口语会议请求。"""
+    provider = _MockProvider(available=False)
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="f1",
+            timestamp=100,
+            chat_id="c1",
+            chat_display="项目群",
+            sender_id="s1",
+            sender_display="张三",
+            msg_type=MessageType.TEXT,
+            text="@我 下午3点开个会",
+        ),
+    ]
+    win = ChatWindow(chat_id="c1", chat_display="项目群", is_group=True, messages=msgs)
+    result = analyzer.analyze([win], repo)
+    assert len(result.todos) == 1
+    assert "开会" in result.todos[0].title
+    assert result.todos[0].priority == 1
+
+
+@pytest.mark.unit
+def test_analyzer_rule_fallback_english_tomorrow_is_high_priority(repo: Repository) -> None:
+    """英文 by tomorrow 这类明确时限应标为高优先级。"""
+    provider = _MockProvider(available=False)
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider, language="en-US")
+    msgs = [
+        RawMessage(
+            source_id="1",
+            fingerprint="f1",
+            timestamp=100,
+            chat_id="c1",
+            chat_display="boss",
+            sender_id="boss",
+            sender_display="boss",
+            msg_type=MessageType.TEXT,
+            text="Please submit the report by tomorrow 10am",
+        ),
+    ]
+    win = ChatWindow(chat_id="c1", chat_display="boss", is_group=False, messages=msgs)
+    result = analyzer.analyze([win], repo)
+    assert len(result.todos) == 1
+    assert "report" in result.todos[0].title
+    assert result.todos[0].priority == 1
+
+
+@pytest.mark.unit
 def test_analyzer_llm_extracts_todos(repo: Repository) -> None:
     """LLM 提取待办。"""
     provider = _MockProvider(
@@ -413,6 +490,42 @@ def test_analyzer_todo_has_evidence_metadata(repo: Repository) -> None:
     assert saved.extracted_from_msg_fp == "fp-report"
     assert saved.source_sender == "王老师"
     assert saved.confidence == pytest.approx(todo.confidence)
+
+
+@pytest.mark.unit
+def test_batch_source_missing_uses_best_evidence(repo: Repository) -> None:
+    """批量模式 source 缺失时, 应按证据归到正确会话而不是默认第一个。"""
+    provider = _MockProvider(
+        response_content='{"todos": [{"title": "提交季度报告", "priority": 1}]}'
+    )
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    batch = [
+        (
+            ChatWindow(
+                chat_id="chat_a",
+                chat_display="闲聊",
+                is_group=False,
+                messages=[_make_msg("a", 100, "今天下午茶到了", chat="chat_a")],
+            ),
+            [(_make_msg("a", 100, "今天下午茶到了", chat="chat_a"), 30.0)],
+        ),
+        (
+            ChatWindow(
+                chat_id="chat_b",
+                chat_display="工作群",
+                is_group=False,
+                messages=[_make_msg("b", 200, "明天10点前提交季度报告", chat="chat_b")],
+            ),
+            [(_make_msg("b", 200, "明天10点前提交季度报告", chat="chat_b"), 80.0)],
+        ),
+    ]
+
+    todos = analyzer._llm_extract_todos_batch(batch)
+
+    assert len(todos) == 1
+    assert todos[0].source_wxid == "chat_b"
+    assert todos[0].source_chat == "工作群"
 
 
 @pytest.mark.unit

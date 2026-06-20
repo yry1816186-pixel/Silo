@@ -44,7 +44,7 @@ log = logging.getLogger(__name__)
 _FALLBACK_ACTION_RE = re.compile(
     r"(请|麻烦|记得|需要|务必|帮我|安排|提交|完成|处理|确认|回复|发送|发我|发给我|"
     r"上传|报名|缴费|开会|准备|整理|更新|同步|交一下|交(报告|作业|材料|表|报名表|论文|文件)|"
-    r"submit|send|reply|confirm|finish|complete)",
+    r"开个会|开会|会议|submit|send|reply|confirm|finish|complete)",
     re.IGNORECASE,
 )
 _FALLBACK_DUE_RE = re.compile(
@@ -60,6 +60,16 @@ _FALLBACK_NEGATIVE_RE = re.compile(
     r"整理|更新|同步|管|弄|改|催|提醒|安排|去|去了|再|了))"
 )
 _FALLBACK_NEGATIVE_EXCEPTION_RE = re.compile(r"(不要忘|别忘|别忘了|别忘记|请勿忘)")
+_FALLBACK_STRONG_DIRECT_RE = re.compile(
+    r"(发给我|发我|给我看|回复我|确认一下|处理一下|看一下|"
+    r"把.{0,24}(合同|报告|材料|文件|表|报名表|论文|设计稿).{0,12}(发|发送|交|提交|给我)|"
+    r"send\s+me|send\s+the|please\s+submit|please\s+send)",
+    re.IGNORECASE,
+)
+_FALLBACK_URGENT_DUE_RE = re.compile(
+    r"(今天|今晚|明天|明晚|上午|下午|晚上|\d{1,2}\s*[:：点]|today|tonight|tomorrow|eod|by\s+tomorrow)",
+    re.IGNORECASE,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +376,7 @@ class Analyzer:
             if _is_self_sender(msg, self_username):
                 continue
             text = (msg.text or msg.raw_content or "").strip()
-            if not self._looks_like_rule_todo(text):
+            if not self._looks_like_rule_todo(text, is_group=win.is_group):
                 continue
             title = self._fallback_title(text)
             if not title or title in seen_titles:
@@ -383,7 +393,7 @@ class Analyzer:
                     source_sender_id=msg.sender_id,
                     extracted_from_msg_fp=msg.fingerprint,
                     source_msg_ts=msg.timestamp,
-                    priority=1 if score >= 75 else 2,
+                    priority=self._fallback_priority(score, due_hint),
                     due_hint=due_hint,
                     confidence=max(0.45, min(0.78, score / 100.0 * 0.8)),
                 )
@@ -391,12 +401,25 @@ class Analyzer:
         return out
 
     @staticmethod
-    def _looks_like_rule_todo(text: str) -> bool:
+    def _looks_like_rule_todo(text: str, *, is_group: bool = False) -> bool:
         if not text or len(text) > 180:
             return False
         if _FALLBACK_NEGATIVE_RE.search(text) and not _FALLBACK_NEGATIVE_EXCEPTION_RE.search(text):
             return False
-        return bool(_FALLBACK_ACTION_RE.search(text) and _FALLBACK_DUE_RE.search(text))
+        if _FALLBACK_ACTION_RE.search(text) and _FALLBACK_DUE_RE.search(text):
+            return True
+        # 私聊里 "把合同发给我看一下" 这类强请求即使没有显式截止时间也应保留。
+        # 群聊无 @/明确对象时仍保持保守, 避免把面向所有人的闲聊都提成待办。
+        return not is_group and bool(
+            _FALLBACK_ACTION_RE.search(text) and _FALLBACK_STRONG_DIRECT_RE.search(text)
+        )
+
+    @staticmethod
+    def _fallback_priority(score: float, due_hint: str) -> int:
+        """规则兜底优先级: 明确当天/明天/具体时点默认高优先级。"""
+        if score >= 75 or _FALLBACK_URGENT_DUE_RE.search(due_hint):
+            return 1
+        return 2
 
     @staticmethod
     def _fallback_due_hint(text: str) -> str:
@@ -410,6 +433,7 @@ class Analyzer:
         cleaned = re.sub(r"@\S+", "", text)
         cleaned = re.sub(r"^(请|麻烦|记得|大家|各位|同学们|老师们)[，,\s]*", "", cleaned)
         cleaned = re.split(r"[。！？!?；;\n]", cleaned, maxsplit=1)[0].strip()
+        cleaned = re.sub(r"开个会", "开会", cleaned)
         cleaned = re.sub(r"\s+", " ", cleaned)
         if len(cleaned) > 42:
             cleaned = cleaned[:42].rstrip() + "…"
@@ -596,7 +620,7 @@ class Analyzer:
         out: list[TodoCandidate] = []
         for c in candidates_raw:
             src = c.get("source")
-            win, filtered = self._resolve_source(src, batch)
+            win, filtered = self._resolve_source(src, batch, candidate=c)
             if win is None:
                 continue
             trigger_msg, trigger_score = self._pick_trigger_message(c, filtered)
@@ -626,18 +650,45 @@ class Analyzer:
     def _resolve_source(
         src: object,
         batch: list[tuple[ChatWindow, list[tuple[RawMessage, float]]]],
+        *,
+        candidate: dict[str, object] | None = None,
     ) -> tuple[ChatWindow | None, list[tuple[RawMessage, float]]]:
         """把 LLM 输出的 source 编号解析回批次里的会话。
 
-        缺失或越界时退化为第一个会话 (保守归属, 至少不丢)。
+        缺失或越界时用候选标题/细节在所有批次消息里找最佳证据, 避免
+        批量模式下把待办错误归到第一个会话。
         """
         try:
-            idx = int(src) - 1 if isinstance(src, int | float | str) else 0
+            idx = int(src) - 1 if isinstance(src, int | float | str) and src != "" else -1
         except (TypeError, ValueError):
-            idx = 0
+            idx = -1
         if 0 <= idx < len(batch):
             win, filtered = batch[idx]
             return win, filtered
+        if candidate:
+            best_win: ChatWindow | None = None
+            best_filtered: list[tuple[RawMessage, float]] = []
+            best_rank = (-1.0, -1.0, -1)
+            query = " ".join(
+                str(candidate.get(k, "") or "") for k in ("title", "detail", "due_hint")
+            )
+            query_tokens = _tokenize_for_match(query)
+            for win, filtered in batch:
+                for msg, score in filtered:
+                    text = " ".join(p for p in (msg.text, msg.raw_content, msg.file_name) if p)
+                    msg_tokens = _tokenize_for_match(text)
+                    overlap = (
+                        len(query_tokens & msg_tokens) / max(1, len(query_tokens))
+                        if query_tokens
+                        else 0.0
+                    )
+                    rank = (overlap, score, msg.timestamp)
+                    if rank > best_rank:
+                        best_win = win
+                        best_filtered = filtered
+                        best_rank = rank
+            if best_win is not None and best_rank[0] > 0:
+                return best_win, best_filtered
         if batch:
             win, filtered = batch[0]
             return win, filtered
