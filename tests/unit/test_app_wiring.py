@@ -107,9 +107,7 @@ def test_handle_todo_action_postpone(repo: Repository) -> None:
     tid = _add_todo(repo, "开会")
     base_due = int(time.time()) + 3600
     repo.update_todo_due(tid, base_due)
-    handle_todo_action(
-        repo, tid, "postpone:3", window=MagicMock(), components={"data_sources": []}
-    )
+    handle_todo_action(repo, tid, "postpone:3", window=MagicMock(), components={"data_sources": []})
     new_due = repo.get_todo(tid).due_at
     assert new_due == base_due + 3 * 3600
 

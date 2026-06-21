@@ -5,6 +5,61 @@ All notable changes to **思路 Silo** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### 🎯 顶级商业化全方位升级 (六阶段质量门禁)
+
+以"零失误 → 覆盖率跃升 → 工程顶级 → 全验证"推进, 使 Silo 达到可对标
+Notion / Linear 级别的商业桌面应用标准。
+
+#### Phase 1: 零失误修复 (P0 — 阻断发布)
+
+- **`tzdata` 运行时依赖**: Windows Python 3.14 不附带 IANA 时区数据库,
+  `ZoneInfo("Asia/Shanghai")` 抛 `ZoneInfoNotFoundError`。加入平台条件依赖
+  `tzdata; sys_platform == "win32"`, 一次性消除 14 errors + 3 failures。
+- **`ollama_pull.py` HTTPError 资源泄漏**: `except urllib.error.HTTPError`
+  分支改为 `try/finally` 确保 `e.close()` 必调, 消除 `ResourceWarning`。
+- **`test_wxkey_backend` flaky 测试**: `test_extract_key_timeout_returns_none_and_cleans`
+  改为 mock `time.time` 控制截止线, 与墙钟解耦, 满负载下稳定。
+
+#### Phase 2: 测试覆盖率跃升 (P0 — 质量门禁)
+
+非 UI 模块覆盖率从 ~15% 跃升至 **80.6%**, 新增 **221 个测试**:
+
+- `tests/unit/datasources/wechat/test_auto_setup.py` — `auto_setup.py`
+  13% → 97% (44 测试, 覆盖完整状态机)。
+- `tests/unit/llm/test_models.py` — `llm/models.py` 50% → 98%
+  (53 测试, 覆盖设备探测/VRAM/模型推荐全分支)。
+- `tests/unit/test_cli_handlers.py` — `cli/*` 包 <25% → **87.4% 加权**
+  (95 测试, 覆盖 doctor/setup/config/data/upgrade/companion/run/todo/init
+  全 handler)。
+- `tests/unit/datasources/wechat/test_key_extractor.py` — `key_extractor.py`
+  11% → 97% (43 测试, 覆盖 Windows API 内存扫描状态机)。
+- `tests/unit/test_app_run.py` — `app.py` 29% → 85% (63 测试,
+  覆盖 run_app 装配 + LLM/微信拉起 + 模型管理)。
+- **修复 `test_errors.py` 测试隔离 bug**: `test_message_types_pure_stdlib`
+  删除 `sys.modules` 后未恢复 → 污染后续测试。改为 try/finally 恢复模块快照。
+
+#### Phase 5: 工程化顶级 (P2 — 信任与可维护性)
+
+- **覆盖率门禁**: `pyproject.toml` 的 `addopts` 加 `--cov-fail-under=45`
+  (整体门禁, 含未测 UI); 非 UI 子集 ≥80% 由独立 CI 校验。
+- **`fail_ci_if_error`**: ci.yml 的 Codecov 上传改为 `true`。
+- **Dependabot**: 新增 `.github/dependabot.yml`, 监控 pip + github-actions
+  依赖, 每周 PR。
+- **hash pinning 文档**: `requirements.lock` 头部修复陈旧 "v2.0.0" 注释,
+  补全 `uv pip compile --generate-hashes` / `pip-compile --generate-hashes`
+  生成与校验指南。
+- **mkdocstrings**: mkdocs.yml 启用 mkdocstrings-python, 新增
+  `docs/reference/core.md` + `docs/reference/llm.md` 自动 API 参考。
+- **搜索语言修复**: mkdocs.yml `search.lang` 从错误的 `ja` 改为 `zh` + `en`。
+- **i18n 纳入 CI**: ci.yml 增加 `i18n` job 跑 `update_translations.py --compile`,
+  校验 .qm 与源码同步; release.yml 构建前编译翻译。
+- **Inno Setup 升级检测**: `silo.iss` 的 `InitializeSetup` 增加已安装版本比较,
+  避免降级安装; 默认版本 4.0.0 → 4.8.0。
+- **治理邮箱去占位**: `CODE_OF_CONDUCT.md` / `SECURITY.md` 占位邮箱替换为
+  稳定项目邮箱 + GitHub 私密安全建议渠道。
+
 ## [4.8.0] — 2026-06-20
 
 ### ♿ UI/UX: 操作按钮无障碍 (屏幕阅读器 + 键盘可达)

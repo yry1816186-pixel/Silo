@@ -1,0 +1,43 @@
+# Dependabot — 自动监控依赖更新 (Phase 5)
+# 每周检查 pip 依赖与 GitHub Actions 版本, 有更新时自动开 PR。
+version: 2
+updates:
+  # Python 依赖 (pip ecosystem)
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 5
+    # 仅监控 requirements.txt 中声明的运行时依赖 (非 dev, 避免噪音)
+    # allow 列表可细化; 默认全量监控 pip
+    labels:
+      - "dependencies"
+      - "python"
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    # 仅打 patch/minor 自动合并候选; major 需人工评审
+    groups:
+      python-minor:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # GitHub Actions 版本 (workflow 用到的 actions/* 等)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "ci"
+      include: "scope"

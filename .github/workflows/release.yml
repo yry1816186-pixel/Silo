@@ -59,6 +59,10 @@ jobs:
       - name: Verify Rust backend signature
         run: python scripts/verify_rust_backend.py
 
+      - name: Compile translations (.ts → .qm)
+        # Phase 5: 构建前编译翻译, 确保打包的 .qm 与源码 tr() 同步
+        run: python scripts/update_translations.py --lang en-US --compile
+
       - name: Build with PyInstaller
         run: pyinstaller installer/silo.spec --clean --noconfirm
 

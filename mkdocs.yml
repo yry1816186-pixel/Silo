@@ -41,6 +41,9 @@ nav:
       - 概述: data-sources/index.md
       - 聊天客户端: data-sources/wechat.md
       - 手动导入: data-sources/manual.md
+  - API 参考:
+      - silo.core: reference/core.md
+      - silo.llm: reference/llm.md
   - 故障排查: troubleshooting.md
   - 法律说明: legal.md
 
@@ -63,8 +66,26 @@ markdown_extensions:
 plugins:
   - search:
       lang:
-        - ja
+        - zh
         - en
+  # mkdocstrings: 从 docstring 自动生成 API 参考文档 (Phase 5)
+  # 需 pip install mkdocstrings[python]
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [src]
+          options:
+            show_source: false
+            show_root_heading: true
+            show_signature_annotations: true
+            separate_signature: true
+            heading_level: 2
+            docstring_style: google
+            members_order: source
+            filters:
+              - "!^_"
+            merge_init_into_class: true
 
 extra:
   social:

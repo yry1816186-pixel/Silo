@@ -186,6 +186,9 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._apply_theme()
 
+        # Phase 3: 系统主题实时跟随 (theme=system 时, OS 切深浅色自动重解析)
+        self._connect_system_theme_follow()
+
         # Toast 宿主 + 列表渲染器必须在首次 _refresh_display() 之前就绪
         # (渲染层从本类拆出, 见 ui/list_renderer.py)
         self._toast_host = ToastHost.for_window(self)
@@ -600,8 +603,18 @@ class MainWindow(QMainWindow):
     # ==================================================================
 
     def _apply_theme(self) -> None:
-        """应用当前主题的 QSS。"""
-        self.setStyleSheet(generate_qss(self.palette))
+        """应用当前主题的 QSS (Phase 3: 含密度模式)。"""
+        # Phase 3: 按用户设置的 density 派生 token (compact 间距缩小 28%)
+        tokens = TOKENS
+        try:
+            from silo.core.config import load_settings
+            from silo.ui.themes.manager import tokens_for_density
+
+            density = getattr(load_settings().ui, "density", "comfortable")
+            tokens = tokens_for_density(density)
+        except Exception:
+            log.debug("密度 token 派生失败, 用默认 comfortable", exc_info=True)
+        self.setStyleSheet(generate_qss(self.palette, tokens=tokens))
         # v4: SVG 图标按钮随主题重着色
         for btn in (
             self._theme_btn,
@@ -612,6 +625,27 @@ class MainWindow(QMainWindow):
         ):
             with contextlib.suppress(Exception):  # 主题重着色失败不影响 QSS 应用
                 btn.update_palette(self.palette)
+
+    def _connect_system_theme_follow(self) -> None:
+        """Phase 3: 主题为 system 时, 跟随 OS 深浅色实时切换。"""
+        try:
+            from PySide6.QtGui import QGuiApplication
+
+            style_hints = QGuiApplication.styleHints()
+            style_hints.colorSchemeChanged.connect(self._on_system_color_scheme_changed)
+        except Exception:
+            log.debug("系统主题跟随连接失败 (非致命)", exc_info=True)
+
+    def _on_system_color_scheme_changed(self) -> None:
+        """OS 深浅色变化时, 若当前主题是 system 则重解析 palette。"""
+        if self.theme_name.value != "system":
+            return  # 用户选了固定主题, 不跟随
+        try:
+            self.palette = get_palette(self.theme_name)
+            self._apply_theme()
+            self._refresh_display()
+        except Exception:
+            log.debug("系统主题跟随重解析失败", exc_info=True)
 
     def _cycle_theme(self) -> None:
         """切换到下一个主题。"""

@@ -1,8 +1,20 @@
-# Silo v2.0.0 锁定的运行时依赖 (reproducible builds)
-# 生成方式: pip freeze | grep -E "运行时依赖"
-# 升级方式: pip install --upgrade <pkg> && 重新生成
+# Silo v4.8.0 锁定的运行时依赖 (reproducible builds)
 #
-# 安装: pip install -r requirements.lock
+# 生成方式 (推荐, 带 hash pinning 防篡改):
+#   uv pip compile pyproject.toml -o requirements.lock --generate-hashes
+# 或 (pip-tools):
+#   pip-compile pyproject.toml -o requirements.lock --generate-hashes
+#
+# 升级方式:
+#   uv pip compile pyproject.toml -o requirements.lock --generate-hashes --upgrade
+#   (或单个包: uv pip compile ... --upgrade-package <pkg>)
+#
+# 安装 (强制 hash 校验):
+#   uv pip install -r requirements.lock            # uv 默认校验 hash
+#   pip install --require-hashes -r requirements.lock
+#
+# 注意: 下方为简化锁定 (无 hash, 仅版本 pin); 完整 hash pinning 见上命令。
+#       hash pinning 是 CI/生产部署的推荐做法 (供应链安全)。
 
 # --- 核心运行时 (与 pyproject.toml [project.dependencies] 对应) ---
 pydantic==2.13.4

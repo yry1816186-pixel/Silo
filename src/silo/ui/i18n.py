@@ -27,7 +27,9 @@ from PySide6.QtCore import QCoreApplication, QLocale, QTranslator
 from silo.ui.resources import I18N_DIR
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication
+    # Phase 3: install/removeTranslator 定义在 QCoreApplication, 放宽类型避免
+    # create_app (返回 QCoreApplication 子类 QApplication) 与本模块类型冲突。
+    from PySide6.QtCore import QCoreApplication as _App
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +71,7 @@ def _qm_path(language: str) -> object:
     return qm if qm.exists() else None
 
 
-def install_translator(app: QApplication, language: str) -> bool:
+def install_translator(app: _App, language: str) -> bool:
     """启动时装载翻译。
 
     Args:
@@ -97,7 +99,7 @@ def install_translator(app: QApplication, language: str) -> bool:
     return False
 
 
-def reload_translator(app: QApplication, language: str) -> bool:
+def reload_translator(app: _App, language: str) -> bool:
     """切换语言: 卸载旧 translator, 装载新的。
 
     注意: Qt 不支持运行时热刷新已显示控件的文本 (需要重新 ``setText(tr(...))``)。

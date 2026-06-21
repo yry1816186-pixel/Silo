@@ -228,7 +228,9 @@ class ListRenderer:
             reverse=True,
         )
 
-        self._add_section(ctx.palette, "今日会话", icon="message-square", count=len(sorted_sessions))
+        self._add_section(
+            ctx.palette, "今日会话", icon="message-square", count=len(sorted_sessions)
+        )
         for s in sorted_sessions[:15]:
             icon = "👥" if getattr(s, "is_group", False) else "💬"
             name = getattr(s, "source_chat", "") or getattr(s, "source_wxid", "")

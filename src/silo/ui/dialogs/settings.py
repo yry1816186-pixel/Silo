@@ -117,6 +117,13 @@ class SettingsDialog(QDialog):
         self._theme_combo.addItems(["dark", "light", "midnight", "system"])
         form.addRow("主题:", self._theme_combo)
 
+        # Phase 3: 密度模式 (DensityMode 接线)
+        self._density_combo = QComboBox()
+        self._density_combo.addItems(["comfortable", "compact"])
+        self._density_combo.setItemData(0, "宽松留白, 阅读舒适", _Qt.ToolTipRole)
+        self._density_combo.setItemData(1, "紧凑间距, 信息密集 (适合小屏)", _Qt.ToolTipRole)
+        form.addRow("界面密度:", self._density_combo)
+
         self._minimize_check = QCheckBox("启动时最小化到托盘")
         form.addRow(self._minimize_check)
 
@@ -511,6 +518,8 @@ class SettingsDialog(QDialog):
     def _populate(self, s: SiloSettings) -> None:
         self._lang_combo.setCurrentText(s.language)
         self._theme_combo.setCurrentText(s.ui.theme.value)
+        # Phase 3: 密度回填 (兼容旧 config 无 density 字段)
+        self._density_combo.setCurrentText(getattr(s.ui, "density", "comfortable"))
         self._minimize_check.setChecked(s.ui.start_minimized)
         self._refresh_spin.setValue(s.scheduler.refresh_interval_minutes)
         self._lookback_spin.setValue(s.scheduler.initial_lookback_minutes)
@@ -570,6 +579,8 @@ class SettingsDialog(QDialog):
         data = self._original.model_dump()
         data["language"] = self._lang_combo.currentText()
         data["ui"]["theme"] = ThemeName(self._theme_combo.currentText())
+        # Phase 3: 密度持久化
+        data["ui"]["density"] = self._density_combo.currentText()
         data["ui"]["start_minimized"] = self._minimize_check.isChecked()
         data["scheduler"]["refresh_interval_minutes"] = self._refresh_spin.value()
         data["scheduler"]["initial_lookback_minutes"] = self._lookback_spin.value()

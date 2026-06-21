@@ -66,6 +66,14 @@ def create_app() -> Any:
             register_bundled_fonts()
         except Exception:
             pass
+    # Phase 3: 装载 i18n 翻译 (按 settings.language 加载 .qm)
+    try:
+        from silo.core.config import load_settings
+        from silo.ui.i18n import install_translator
+
+        install_translator(app, load_settings().language)
+    except Exception:
+        log.debug("i18n 翻译装载失败 (非致命)", exc_info=True)
     return app
 
 

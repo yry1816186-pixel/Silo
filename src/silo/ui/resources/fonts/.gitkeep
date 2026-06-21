@@ -1,0 +1,12 @@
+# Phase 3: 字体目录
+#
+# 预期字体 (运行时可选, 缺失回退系统默认):
+#   - Inter-*.ttf          (Latin 字体, 现代无衬线)
+#   - HarmonyOS_Sans_SC-*.ttf  (CJK 中文字体)
+#
+# 下载方式:
+#   Inter:           https://github.com/rsms/inter/releases
+#   HarmonyOS Sans:  https://developer.harmonyos.com/cn/design/resource
+#
+# 字体由 silo.ui.fonts.register_bundled_fonts() 启动时注册。
+# 缺失时不报错 (Qt 回退到系统默认中文字体)。

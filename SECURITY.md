@@ -15,8 +15,9 @@
 
 如果你发现安全漏洞,请通过以下方式**私密**报告:
 
-- 📧 邮件:发送至 `security@silo-assistant.dev`(占位,正式邮箱见仓库 profile)
-- 🔏 如果你有 PGP,请加密(公钥随首发版发布)
+- 📧 邮件: 发送至 `security@silo.yry1816186-pixel.dev` (或维护者公开的 GitHub 邮箱)
+- 🔒 推荐方式: GitHub 私密安全建议 — [新建 Security Advisory](https://github.com/yry1816186-pixel/Silo/security/advisories/new)
+- 🔏 如果你有 PGP, 请加密 (公钥随首发版发布)
 
 **请包含:**
 - 漏洞描述与影响范围
@@ -85,7 +86,7 @@
 
 If you discover a security vulnerability, **do not open a public issue**.
 
-Report privately to: `security@silo-assistant.dev` (placeholder).
+Report privately to: `security@silo.yry1816186-pixel.dev` or via [GitHub Private Security Advisory](https://github.com/yry1816186-pixel/Silo/security/advisories/new).
 
 We acknowledge within **48 hours** and provide assessment feedback within
 **7 days**. Reporters are credited (anonymously if preferred) after the fix

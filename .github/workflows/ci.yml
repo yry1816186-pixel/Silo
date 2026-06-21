@@ -96,7 +96,9 @@ jobs:
         uses: codecov/codecov-action@v4
         with:
           files: ./coverage.xml
-          fail_ci_if_error: false
+          # Phase 5: 覆盖率上传失败视为 CI 失败 (质量门禁)
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Upload test results
         if: always()
@@ -121,6 +123,32 @@ jobs:
         run: |
           pip install --upgrade pip pip-audit
           pip-audit -r requirements.txt --strict
+
+  # -----------------------------------------------------------------------
+  # 3b. 翻译校验 (i18n) — 确保 .qm 与源码同步
+  # -----------------------------------------------------------------------
+  i18n:
+    name: Translations Sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install PySide6
+        run: |
+          python -m pip install --upgrade pip
+          pip install PySide6
+      - name: Compile & verify translations
+        run: |
+          # 重新编译 .ts → .qm, 若结果与仓库不一致说明 .qm 过期 (CI 失败)
+          python scripts/update_translations.py --lang en-US --compile
+          if ! git diff --exit-code -- src/silo/ui/resources/i18n/; then
+            echo "::error::翻译文件 .qm 与 .ts 源不同步, 请本地跑 update_translations.py --compile 后提交"
+            exit 1
+          fi
 
   # -----------------------------------------------------------------------
   # 4. 构建检查 (确保打包元数据有效)

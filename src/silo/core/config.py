@@ -153,6 +153,9 @@ class UIConfig(BaseModel):
     width: int = Field(380, ge=280, le=800)
     height: int = Field(580, ge=360, le=1200)
     font_family: str = "Microsoft YaHei UI"
+    # Phase 3: 密度模式 (comfortable=宽松留白 / compact=紧凑信息密集)
+    # 字符串而非 DensityMode 枚举, 避免循环导入 (themes.manager 依赖 config)
+    density: str = "comfortable"  # comfortable / compact
     pin_to_corner: str = "bottom-right"  # top-left/top-right/bottom-left/bottom-right
     show_count_in_title: bool = True
     minimize_to_tray: bool = True

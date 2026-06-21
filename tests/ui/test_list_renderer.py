@@ -146,9 +146,7 @@ def test_render_todos_empty_shows_empty_state(renderer: ListRenderer, repo: Repo
 
 
 @pytest.mark.unit
-def test_render_todos_with_data_creates_cards(
-    renderer: ListRenderer, repo: Repository
-) -> None:
+def test_render_todos_with_data_creates_cards(renderer: ListRenderer, repo: Repository) -> None:
     """有待办 → 渲染出 SectionHeader + TodoCard。"""
     _add_todo(repo, title="交季度报告", priority=Priority.HIGH)
     _add_todo(repo, title="回复客户邮件", priority=Priority.MEDIUM)
@@ -158,9 +156,7 @@ def test_render_todos_with_data_creates_cards(
 
 
 @pytest.mark.unit
-def test_render_todos_priority_filter_narrows(
-    renderer: ListRenderer, repo: Repository
-) -> None:
+def test_render_todos_priority_filter_narrows(renderer: ListRenderer, repo: Repository) -> None:
     """priority_filter=high 只显示高优待办。"""
     _add_todo(repo, title="紧急任务", priority=Priority.HIGH)
     _add_todo(repo, title="普通任务", priority=Priority.LOW)
@@ -170,9 +166,7 @@ def test_render_todos_priority_filter_narrows(
 
 
 @pytest.mark.unit
-def test_render_todos_search_text_filters(
-    renderer: ListRenderer, repo: Repository
-) -> None:
+def test_render_todos_search_text_filters(renderer: ListRenderer, repo: Repository) -> None:
     """search_text 只保留标题/详情/来源匹配的待办。"""
     _add_todo(repo, title="交季度报告")
     _add_todo(repo, title="买菜")
@@ -230,7 +224,9 @@ def test_render_todos_card_emits_todo_action(
 
 
 @pytest.mark.unit
-def test_render_todos_postpone_emits_action(renderer: ListRenderer, sink: _SignalSink, repo: Repository) -> None:
+def test_render_todos_postpone_emits_action(
+    renderer: ListRenderer, sink: _SignalSink, repo: Repository
+) -> None:
     """推迟回调 emit 'postpone:N' 动作。"""
     _add_todo(repo, title="任务", fingerprint="fp_p")
     renderer.render_todos(_ctx(repo), _no_op_callbacks())
@@ -246,17 +242,13 @@ def test_render_todos_postpone_emits_action(renderer: ListRenderer, sink: _Signa
 
 
 @pytest.mark.unit
-def test_render_files_empty_shows_empty_state(
-    renderer: ListRenderer, repo: Repository
-) -> None:
+def test_render_files_empty_shows_empty_state(renderer: ListRenderer, repo: Repository) -> None:
     renderer.render_files(_ctx(repo), _no_op_callbacks())
     assert len(_content_widgets(renderer)) >= 1  # 空态
 
 
 @pytest.mark.unit
-def test_render_files_with_data_creates_rows(
-    renderer: ListRenderer, repo: Repository
-) -> None:
+def test_render_files_with_data_creates_rows(renderer: ListRenderer, repo: Repository) -> None:
     repo.add_pending_file(
         fingerprint="fp_f1",
         file_name="合同.pdf",
@@ -296,17 +288,13 @@ def test_render_files_action_emits_file_action(
 
 
 @pytest.mark.unit
-def test_render_sessions_empty_shows_empty_state(
-    renderer: ListRenderer, repo: Repository
-) -> None:
+def test_render_sessions_empty_shows_empty_state(renderer: ListRenderer, repo: Repository) -> None:
     renderer.render_sessions(_ctx(repo), _no_op_callbacks())
     assert len(_content_widgets(renderer)) >= 1
 
 
 @pytest.mark.unit
-def test_render_sessions_with_data_creates_rows(
-    renderer: ListRenderer, repo: Repository
-) -> None:
+def test_render_sessions_with_data_creates_rows(renderer: ListRenderer, repo: Repository) -> None:
     now = time.time()
     repo.add_session(
         window_start=now - 600,
