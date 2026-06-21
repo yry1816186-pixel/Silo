@@ -46,6 +46,8 @@ class TodoCard(QFrame):
     view_context_clicked = Signal(int)
     postpone_clicked = Signal(int, int)
     copy_clicked = Signal(int)
+    edit_clicked = Signal(int)  # Phase 4 Task 18.1: 编辑待办
+    delete_clicked = Signal(int)  # Phase 4 Task 18.2: 删除待办 (软删除)
 
     def __init__(
         self,
@@ -257,6 +259,11 @@ class TodoCard(QFrame):
         act_copy.triggered.connect(lambda: self.copy_clicked.emit(todo_id))
         menu.addAction(act_copy)
 
+        # Phase 4 Task 18.1: 编辑待办
+        act_edit = QAction("✏️  编辑", menu)
+        act_edit.triggered.connect(lambda: self.edit_clicked.emit(todo_id))
+        menu.addAction(act_edit)
+
         menu.addSeparator()
 
         # 推迟子菜单
@@ -271,6 +278,11 @@ class TodoCard(QFrame):
         act_dismiss = QAction("✕  忽略此待办", menu)
         act_dismiss.triggered.connect(lambda: self.dismiss_clicked.emit(todo_id))
         menu.addAction(act_dismiss)
+
+        # Phase 4 Task 18.2: 删除待办 (软删除, 可撤销)
+        act_delete = QAction("🗑  删除", menu)
+        act_delete.triggered.connect(lambda: self.delete_clicked.emit(todo_id))
+        menu.addAction(act_delete)
         return menu
 
     # ------------------------------------------------------------------

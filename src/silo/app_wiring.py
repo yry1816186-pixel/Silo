@@ -63,7 +63,7 @@ def handle_todo_action(
     window: MainWindow,
     components: dict[str, Any],
 ) -> None:
-    """主窗口 todo_action 信号的处理槽: done/dismiss/copy/postpone/view。"""
+    """主窗口 todo_action 信号的处理槽: done/dismiss/copy/postpone/view/edit/delete。"""
     from silo.core.events import EventType, get_event_bus
     from silo.core.feedback import record_todo_dismiss_by_id, record_todo_done_by_id
 
@@ -113,12 +113,59 @@ def handle_todo_action(
                 log.exception("打开上下文查看器失败")
         else:
             log.warning("查看原文: todo #%d 不存在", todo_id)
+    elif action == "edit":
+        # Phase 4 Task 18.1: 打开编辑对话框, 保存后写库
+        todo = repo.get_todo(todo_id)
+        if todo is not None:
+            try:
+                from silo.ui.dialogs.todo_edit import TodoEditDialog
+
+                edit_dlg = TodoEditDialog(todo=todo, parent=window)
+                if edit_dlg.exec() == TodoEditDialog.DialogCode.Accepted:
+                    fields = edit_dlg.get_fields()
+                    repo.update_todo_fields(todo_id, **fields)
+                    log.info("待办 #%d 已编辑", todo_id)
+            except Exception:
+                log.exception("打开编辑对话框失败")
+        else:
+            log.warning("编辑: todo #%d 不存在", todo_id)
+    elif action == "delete":
+        # Phase 4 Task 18.2: 软删除 (status=DELETED), 可撤销
+        todo = repo.get_todo(todo_id)
+        if todo is not None:
+            ok = repo.soft_delete_todo(todo_id)
+            if ok:
+                log.info("待办 #%d 已删除 (软删除, 可撤销)", todo_id)
+                # 撤销提示 (Toast 带"撤销"动作, 5 秒内点击恢复)
+                try:
+                    window.show_undo_toast(
+                        message=f"已删除: {todo.title[:30]}",
+                        on_undo=lambda: _undo_delete(repo, todo_id, window),
+                    )
+                except Exception:
+                    log.debug("删除撤销 Toast 显示失败", exc_info=True)
+        else:
+            log.warning("删除: todo #%d 不存在", todo_id)
     get_event_bus().publish(EventType.TODOS_UPDATED, todo_id=todo_id, action=action)
 
 
+def _undo_delete(repo: Repository, todo_id: int, window: MainWindow) -> None:
+    """撤销软删除 (恢复 status=OPEN)。供删除 Toast 的"撤销"按钮调用。"""
+    try:
+        if repo.restore_todo(todo_id):
+            log.info("待办 #%d 已恢复 (撤销删除)", todo_id)
+    except Exception:
+        log.debug("撤销删除失败", exc_info=True)
+
+
 def handle_file_action(repo: Repository, file_id: int, action: str) -> None:
-    """主窗口 file_action 信号的处理槽: handled/dismissed。"""
+    """主窗口 file_action 信号的处理槽: handled/dismissed/open/reveal。"""
     from silo.core.models import FileStatus
+
+    # Phase 4 Task 19.2: 打开文件 / 在文件夹中显示 (不改库状态)
+    if action in {"open", "reveal"}:
+        _open_or_reveal_file(repo, file_id, reveal=(action == "reveal"))
+        return
 
     status = {
         "handled": FileStatus.HANDLED,
@@ -131,6 +178,79 @@ def handle_file_action(repo: Repository, file_id: int, action: str) -> None:
         repo.set_file_status(file_id, status)
     except Exception:
         log.exception("更新文件状态失败: file=%s action=%s", file_id, action)
+
+
+def _open_or_reveal_file(repo: Repository, file_id: int, *, reveal: bool) -> None:
+    """Phase 4 Task 19.2: 打开文件或在文件夹中显示。
+
+    微信文件通常缓存在 wechat_decrypted 或 FileStorage 目录。本函数尽力查找
+    (按 file_name 在常见目录搜索), 找到则打开; 找不到则提示用户文件可能未下载。
+    """
+    import os
+    import sys
+
+    # Repository 没有 get_pending_file 单条查询, 从 list 里找
+    file_item = None
+    try:
+        for f in repo.list_pending_files(limit=500):
+            if f.id == file_id:
+                file_item = f
+                break
+    except Exception:
+        log.debug("查找待处理文件失败", exc_info=True)
+    if file_item is None or not file_item.file_name:
+        log.warning("打开文件: file #%d 不存在或无文件名", file_id)
+        return
+    try:
+        from pathlib import Path
+
+        from silo.platform.paths import cache_dir
+
+        # 候选搜索目录: 解密缓存 + 微信 FileStorage (常见路径)
+        candidates = [
+            cache_dir() / "wechat_decrypted",
+            cache_dir() / "wechat_files",
+        ]
+        # Windows 微信 FileStorage
+        if sys.platform == "win32":
+            local = os.environ.get("LOCALAPPDATA", "")
+            if local:
+                candidates.append(Path(local) / "Tencent" / "WeChat" / "Files")
+                candidates.append(Path(local) / "Tencent" / "Weixin" / "Files")
+
+        target: Path | None = None
+        for base in candidates:
+            if not base.exists():
+                continue
+            for hit in base.rglob(file_item.file_name):
+                target = hit
+                break
+            if target:
+                break
+
+        if target is None:
+            log.info("文件 %s 未在缓存中找到 (可能未下载)", file_item.file_name)
+            return
+
+        import subprocess
+
+        if reveal:
+            # 在文件夹中显示 (选中文件): explorer /select,"path"
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", "/select,", str(target)])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", str(target)])
+            else:
+                subprocess.Popen(["xdg-open", str(target.parent)])
+        elif sys.platform == "win32":
+            # 直接打开文件 (Windows os.startfile)
+            os.startfile(str(target))
+        else:
+            opener = "open" if sys.platform == "darwin" else "xdg-open"
+            subprocess.Popen([opener, str(target)])
+        log.info("已打开文件: %s", target)
+    except Exception:
+        log.exception("打开/显示文件失败: file=%s", file_id)
 
 
 # ---------------------------------------------------------------------------

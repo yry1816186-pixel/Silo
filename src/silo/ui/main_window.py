@@ -662,8 +662,8 @@ class MainWindow(QMainWindow):
 
     def _on_search_changed(self, text: str) -> None:
         self._search_text = text.strip().lower()
-        if self._stack.currentIndex() == self._TAB_TODO:
-            self._refresh_display()
+        # Phase 4 Task 19.3: 搜索对所有 Tab 生效 (待办/文件/会话)
+        self._refresh_display()
 
     def _on_filter_changed(self) -> None:
         self._priority_filter = self._pri_filter.currentData()
@@ -675,9 +675,10 @@ class MainWindow(QMainWindow):
 
     def _on_tab_changed(self, idx: int) -> None:
         self._stack.setCurrentIndex(idx)
-        # 搜索/筛选仅在待办 Tab 有意义
+        # Phase 4 Task 19.3: 搜索对所有 Tab 启用 (文件/会话也支持关键词搜索);
+        # 优先级筛选/排序仅对待办 Tab 有意义
         is_todo = idx == self._TAB_TODO
-        self._search.setEnabled(is_todo)
+        self._search.setEnabled(True)  # 所有 Tab 都可搜
         self._pri_filter.setEnabled(is_todo)
         self._sort.setEnabled(is_todo)
         self._refresh_display()
@@ -792,6 +793,24 @@ class MainWindow(QMainWindow):
             self._refresh_display_impl()
         except Exception:
             log.exception("刷新显示失败, 跳过本轮 (UI 保持上一帧)")
+
+    def show_undo_toast(self, *, message: str, on_undo: object) -> None:
+        """Phase 4 Task 18.2: 显示带"撤销"按钮的 Toast (5 秒内点击恢复)。
+
+        Args:
+            message: Toast 文本 (如 "已删除: 交报告")。
+            on_undo: 撤销回调 (无参 callable), 点击"撤销"时调用。
+        """
+        try:
+            self._toast_host.show(
+                message,
+                severity="info",
+                action_text="撤销",
+                on_action=on_undo,  # type: ignore[arg-type]
+            )
+        except Exception:
+            log.debug("撤销 Toast 显示失败", exc_info=True)
+
 
     def _refresh_display_impl(self) -> None:
         # 渲染逻辑委托给 ListRenderer (渲染层拆分, 见 ui/list_renderer.py)

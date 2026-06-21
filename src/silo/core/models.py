@@ -52,6 +52,7 @@ class TodoStatus(StrEnum):
     DISMISSED = "dismissed"  # 已忽略
     STALE = "stale"  # 超期老化
     ARCHIVED = "archived"  # 归档 (重新分析前清理)
+    DELETED = "deleted"  # Phase 4: 软删除 (用户显式删除, list_todos 默认不返回)
 
 
 class FileStatus(StrEnum):
@@ -147,8 +148,8 @@ class Todo(_SiloModel):
 
     @property
     def is_terminal(self) -> bool:
-        """是否处于终态 (done/dismissed)。"""
-        return self.status in {TodoStatus.DONE, TodoStatus.DISMISSED}
+        """是否处于终态 (done/dismissed/deleted)。"""
+        return self.status in {TodoStatus.DONE, TodoStatus.DISMISSED, TodoStatus.DELETED}
 
     @property
     def is_overdue(self) -> bool:

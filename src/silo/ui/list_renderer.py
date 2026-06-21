@@ -185,6 +185,16 @@ class ListRenderer:
     def render_files(self, ctx: RenderContext, cb: RenderCallbacks) -> None:
         self._clear_list()
         files = ctx.repo.list_pending_files(limit=50)
+        # Phase 4 Task 19.3: 关键词搜索 (文件名/发送者/来源聊天)
+        if ctx.search_text:
+            q = ctx.search_text
+            files = [
+                f
+                for f in files
+                if q in (f.file_name or "").lower()
+                or q in (f.sender or "").lower()
+                or q in (f.source_chat or "").lower()
+            ]
         if not files:
             self._add_empty_state(
                 ctx.palette,
@@ -227,6 +237,16 @@ class ListRenderer:
             key=lambda s: getattr(s, "window_end", 0),
             reverse=True,
         )
+        # Phase 4 Task 19.3: 关键词搜索 (聊天名/wxid/摘要)
+        if ctx.search_text:
+            q = ctx.search_text
+            sorted_sessions = [
+                s
+                for s in sorted_sessions
+                if q in (getattr(s, "source_chat", "") or "").lower()
+                or q in (getattr(s, "source_wxid", "") or "").lower()
+                or q in (getattr(s, "summary", "") or "").lower()
+            ]
 
         self._add_section(
             ctx.palette, "今日会话", icon="message-square", count=len(sorted_sessions)
@@ -265,6 +285,9 @@ class ListRenderer:
         card.dismiss_clicked.connect(lambda tid: self._todo_action.emit(tid, "dismiss"))
         card.view_context_clicked.connect(lambda tid: self._todo_action.emit(tid, "view"))
         card.copy_clicked.connect(lambda tid: self._todo_action.emit(tid, "copy"))
+        # Phase 4 Task 18: 编辑 / 删除接线
+        card.edit_clicked.connect(lambda tid: self._todo_action.emit(tid, "edit"))
+        card.delete_clicked.connect(lambda tid: self._todo_action.emit(tid, "delete"))
         card.postpone_clicked.connect(self._on_postpone)
         self._todo_cards.append(card)
         self._add_widget_to_list(card)
@@ -342,6 +365,27 @@ class ListRenderer:
             lambda checked=False, fid=file_item.id or 0: self._on_file_action(fid, "dismissed")
         )
         actions.addWidget(dismiss_btn)
+
+        # Phase 4 Task 19.2: 打开文件 / 在文件夹中显示
+        open_btn = QPushButton("📂 打开")
+        open_btn.setObjectName("ghost")
+        open_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        open_btn.setAccessibleName(f"打开文件: {file_item.file_name or '文件'}")
+        open_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        open_btn.clicked.connect(
+            lambda checked=False, fid=file_item.id or 0: self._on_file_action(fid, "open")
+        )
+        actions.addWidget(open_btn)
+
+        reveal_btn = QPushButton("📁 文件夹")
+        reveal_btn.setObjectName("ghost")
+        reveal_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        reveal_btn.setAccessibleName(f"在文件夹中显示: {file_item.file_name or '文件'}")
+        reveal_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        reveal_btn.clicked.connect(
+            lambda checked=False, fid=file_item.id or 0: self._on_file_action(fid, "reveal")
+        )
+        actions.addWidget(reveal_btn)
         layout.addLayout(actions)
         return frame
 

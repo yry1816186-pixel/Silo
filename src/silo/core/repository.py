@@ -364,8 +364,13 @@ class Repository:
         *,
         status: TodoStatus | Sequence[TodoStatus] | None = None,
         limit: int = 200,
+        include_deleted: bool = False,
     ) -> list[Todo]:
-        """列出待办。``status=None`` 表示全部。"""
+        """列出待办。
+
+        ``status=None`` 表示全部 (Phase 4: 默认排除 DELETED 软删除项,
+        除非 ``include_deleted=True``)。
+        """
         clauses: list[str] = []
         params: list[Any] = []
         if status is not None:
@@ -376,6 +381,10 @@ class Repository:
             placeholders = ",".join("?" * len(statuses))
             clauses.append(f"status IN ({placeholders})")
             params.extend(s.value for s in statuses)
+        elif not include_deleted:
+            # Phase 4: status=None 时默认隐藏软删除项
+            clauses.append("status != ?")
+            params.append(TodoStatus.DELETED.value)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         sql = f"SELECT * FROM todos{where} ORDER BY priority ASC, source_msg_ts DESC LIMIT ?"
         params.append(limit)
@@ -415,6 +424,85 @@ class Repository:
             get_event_bus().publish(EventType.TODOS_UPDATED, todo_id=todo_id, status=status.value)
         except Exception:
             log.debug("TODOS_UPDATED 事件发布失败", exc_info=True)
+
+    def soft_delete_todo(self, todo_id: int) -> bool:
+        """Phase 4: 软删除待办 (status=DELETED, 数据保留可撤销)。
+
+        与硬删除的区别: 行保留在 todos 表, ``list_todos`` 默认不返回,
+        但 ``get_todo`` 仍可取到 (供"撤销删除"恢复)。
+
+        Returns:
+            True = 已标记删除; False = 待办不存在或已删除。
+        """
+        todo = self.get_todo(todo_id)
+        if todo is None or todo.status == TodoStatus.DELETED:
+            return False
+        self.set_todo_status(todo_id, TodoStatus.DELETED)
+        return True
+
+    def restore_todo(self, todo_id: int) -> bool:
+        """Phase 4: 恢复软删除的待办 (status=OPEN)。供"撤销删除"使用。"""
+        todo = self.get_todo(todo_id)
+        if todo is None or todo.status != TodoStatus.DELETED:
+            return False
+        self.set_todo_status(todo_id, TodoStatus.OPEN)
+        return True
+
+    def update_todo_fields(
+        self,
+        todo_id: int,
+        *,
+        title: str | None = None,
+        detail: str | None = None,
+        priority: int | None = None,
+        due_hint: str | None = None,
+        due_at: float | None = None,
+    ) -> bool:
+        """Phase 4: 更新待办可编辑字段 (供 TodoEditDialog 使用)。
+
+        只更新非 None 的字段。返回 True 表示找到并更新。
+
+        Args:
+            todo_id: 待办 id。
+            title: 新标题 (None 不改)。
+            detail: 新详情。
+            priority: 新优先级 (1=高/2=中/3=低)。
+            due_hint: 新截止提示文本。
+            due_at: 新截止时间戳 (None 清除截止; 与 due_hint 独立)。
+        """
+        sets: list[str] = []
+        params: list[Any] = []
+        if title is not None:
+            sets.append("title=?")
+            params.append(title)
+        if detail is not None:
+            sets.append("detail=?")
+            params.append(detail)
+        if priority is not None:
+            sets.append("priority=?")
+            params.append(priority)
+        if due_hint is not None:
+            sets.append("due_hint=?")
+            params.append(due_hint)
+        if due_at is not None:
+            sets.append("due_at=?")
+            params.append(due_at)
+        if not sets:
+            return self.get_todo(todo_id) is not None
+        sets.append("updated_at=?")
+        params.append(time.time())
+        params.append(todo_id)
+        with self._tx() as c:
+            cur = c.execute(f"UPDATE todos SET {', '.join(sets)} WHERE id=?", params)
+            affected = cur.rowcount
+        if affected:
+            try:
+                from silo.core.events import EventType, get_event_bus
+
+                get_event_bus().publish(EventType.TODOS_UPDATED, todo_id=todo_id)
+            except Exception:
+                log.debug("TODOS_UPDATED 事件发布失败", exc_info=True)
+        return bool(affected)
 
     def update_todo_due(self, todo_id: int, due_at: float | None) -> None:
         """更新待办的截止时间 (供 UI "推迟" 操作使用)。

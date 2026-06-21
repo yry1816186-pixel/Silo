@@ -283,3 +283,144 @@ def test_close_idempotent(repo: Repository) -> None:
     """close 多次调用不报错。"""
     repo.close()
     repo.close()  # 幂等
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: 软删除 + 字段更新 (TodoEditDialog 支持)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_soft_delete_todo_marks_deleted(repo: Repository) -> None:
+    """soft_delete_todo 把 status 改为 DELETED, 数据保留。"""
+    repo.add_todo(fingerprint="fp", title="t")
+    todo = repo.list_todos()[0]
+    assert repo.soft_delete_todo(todo.id) is True
+
+    # list_todos 默认不返回 DELETED
+    assert repo.list_todos() == []
+    # 但 get_todo 仍可取到 (供撤销)
+    deleted = repo.get_todo(todo.id)
+    assert deleted is not None
+    assert deleted.status == TodoStatus.DELETED
+    assert deleted.is_terminal
+
+
+@pytest.mark.unit
+def test_soft_delete_nonexistent_returns_false(repo: Repository) -> None:
+    assert repo.soft_delete_todo(99999) is False
+
+
+@pytest.mark.unit
+def test_soft_delete_already_deleted_returns_false(repo: Repository) -> None:
+    repo.add_todo(fingerprint="fp", title="t")
+    todo = repo.list_todos()[0]
+    assert repo.soft_delete_todo(todo.id) is True
+    # 二次删除返回 False (已是 DELETED)
+    assert repo.soft_delete_todo(todo.id) is False
+
+
+@pytest.mark.unit
+def test_restore_todo(repo: Repository) -> None:
+    """restore_todo 把 DELETED 恢复为 OPEN。"""
+    repo.add_todo(fingerprint="fp", title="t")
+    todo = repo.list_todos()[0]
+    repo.soft_delete_todo(todo.id)
+    assert repo.list_todos() == []
+
+    assert repo.restore_todo(todo.id) is True
+    restored = repo.get_todo(todo.id)
+    assert restored is not None
+    assert restored.status == TodoStatus.OPEN
+    # 恢复后 list_todos 能看到
+    assert len(repo.list_todos()) == 1
+
+
+@pytest.mark.unit
+def test_restore_non_deleted_returns_false(repo: Repository) -> None:
+    """restore 一个 OPEN 待办返回 False。"""
+    repo.add_todo(fingerprint="fp", title="t")
+    todo = repo.list_todos()[0]
+    assert repo.restore_todo(todo.id) is False
+
+
+@pytest.mark.unit
+def test_restore_nonexistent_returns_false(repo: Repository) -> None:
+    assert repo.restore_todo(99999) is False
+
+
+@pytest.mark.unit
+def test_list_todos_include_deleted(repo: Repository) -> None:
+    """include_deleted=True 时 list_todos 返回 DELETED 项。"""
+    repo.add_todo(fingerprint="fp", title="t")
+    todo = repo.list_todos()[0]
+    repo.soft_delete_todo(todo.id)
+
+    assert repo.list_todos() == []
+    all_incl = repo.list_todos(include_deleted=True)
+    assert len(all_incl) == 1
+    assert all_incl[0].status == TodoStatus.DELETED
+
+
+@pytest.mark.unit
+def test_list_todos_explicit_deleted_status(repo: Repository) -> None:
+    """显式查 DELETED status 仍可取到。"""
+    repo.add_todo(fingerprint="fp", title="t")
+    todo = repo.list_todos()[0]
+    repo.soft_delete_todo(todo.id)
+
+    deleted_only = repo.list_todos(status=TodoStatus.DELETED)
+    assert len(deleted_only) == 1
+
+
+@pytest.mark.unit
+def test_update_todo_fields_all(repo: Repository) -> None:
+    """update_todo_fields 更新所有可编辑字段。"""
+    repo.add_todo(fingerprint="fp", title="原标题", detail="原详情", priority=Priority.LOW)
+    todo = repo.list_todos()[0]
+
+    assert repo.update_todo_fields(
+        todo.id,
+        title="新标题",
+        detail="新详情",
+        priority=Priority.HIGH,
+        due_hint="明天下午",
+        due_at=2000000000.0,
+    ) is True
+
+    updated = repo.get_todo(todo.id)
+    assert updated is not None
+    assert updated.title == "新标题"
+    assert updated.detail == "新详情"
+    assert updated.priority == Priority.HIGH
+    assert updated.due_hint == "明天下午"
+    assert updated.due_at == 2000000000.0
+
+
+@pytest.mark.unit
+def test_update_todo_fields_partial(repo: Repository) -> None:
+    """只传部分字段, 其它不变。"""
+    repo.add_todo(fingerprint="fp", title="原标题", detail="原详情", priority=Priority.LOW)
+    todo = repo.list_todos()[0]
+
+    repo.update_todo_fields(todo.id, title="改标题")
+
+    updated = repo.get_todo(todo.id)
+    assert updated is not None
+    assert updated.title == "改标题"
+    assert updated.detail == "原详情"  # 未改
+    assert updated.priority == Priority.LOW  # 未改
+
+
+@pytest.mark.unit
+def test_update_todo_fields_no_args_returns_existence(repo: Repository) -> None:
+    """无字段更新时返回 todo 是否存在。"""
+    repo.add_todo(fingerprint="fp", title="t")
+    todo = repo.list_todos()[0]
+    assert repo.update_todo_fields(todo.id) is True
+    assert repo.update_todo_fields(99999) is False
+
+
+@pytest.mark.unit
+def test_update_todo_fields_nonexistent_returns_false(repo: Repository) -> None:
+    assert repo.update_todo_fields(99999, title="x") is False

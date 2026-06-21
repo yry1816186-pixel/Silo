@@ -166,6 +166,7 @@ ignore = [
     "PLR0915",  # 语句多 (初始化函数)
     "S603",     # subprocess 不强制 shell=True (本项目所有 subprocess 都是受控调用)
     "S607",     # 部分进程路径 (跨平台时依赖 PATH 查找)
+    "S606",     # subprocess.Popen 无 shell (open/explorer/xdg-open 等受控平台 opener)
     "ERA001",   # 注释里的代码 (有时保留作示例)
     "SIM108",   # 三元表达式 (if/else 块常更可读, 尤其带副作用时)
     "RUF001",   # 中文字符/标点被判歧义 (本项目中文为主, 误报多)
