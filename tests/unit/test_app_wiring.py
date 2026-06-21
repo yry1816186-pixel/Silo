@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from silo.app_wiring import (
+    handle_batch_action,
     handle_file_action,
     handle_todo_action,
     setup_quit_handler,
@@ -203,6 +204,97 @@ def test_handle_todo_action_edit_missing_todo_no_crash(repo: Repository) -> None
     handle_todo_action(
         repo, 999999, "edit", window=MagicMock(), components={"data_sources": []}
     )  # 不抛即通过
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 Task 18.3: 批量操作 handle_batch_action
+# ---------------------------------------------------------------------------
+
+
+def _add_todos(repo: Repository, n: int = 3) -> list[int]:
+    """添加 n 个待办, 返回 id 列表。"""
+    ids = []
+    for i in range(n):
+        repo.add_todo(fingerprint=f"fp_batch_{i}", title=f"批量待办{i}")
+    for t in repo.list_todos():
+        if t.id is not None:
+            ids.append(t.id)
+    return ids
+
+
+@pytest.mark.unit
+def test_batch_done(repo: Repository) -> None:
+    """batch_done 把多个待办标记完成。"""
+    ids = _add_todos(repo, 3)
+    handle_batch_action(repo, ids, "batch_done", window=MagicMock())
+    done = repo.list_todos(status=TodoStatus.DONE)
+    done_ids = {t.id for t in done}
+    assert done_ids == set(ids)
+
+
+@pytest.mark.unit
+def test_batch_dismiss(repo: Repository) -> None:
+    """batch_dismiss 把多个待办标记忽略。"""
+    ids = _add_todos(repo, 2)
+    handle_batch_action(repo, ids, "batch_dismiss", window=MagicMock())
+    dismissed = repo.list_todos(status=TodoStatus.DISMISSED)
+    dismissed_ids = {t.id for t in dismissed}
+    assert dismissed_ids == set(ids)
+
+
+@pytest.mark.unit
+def test_batch_postpone(repo: Repository) -> None:
+    """batch_postpone 给多个待办 +1 小时 due_at。"""
+    ids = _add_todos(repo, 2)
+    # 先设一个初始 due_at
+    repo.update_todo_due(ids[0], 1000000.0)
+    handle_batch_action(repo, ids, "batch_postpone", window=MagicMock())
+    t0 = repo.get_todo(ids[0])
+    assert t0 is not None
+    assert t0.due_at == 1000000.0 + 3600  # 推迟了 1 小时
+
+
+@pytest.mark.unit
+def test_batch_export_to_clipboard(repo: Repository) -> None:
+    """batch_export 把选中待办 JSON 写到剪贴板。"""
+    from unittest.mock import patch
+
+    ids = _add_todos(repo, 2)
+    fake_clipboard = MagicMock()
+    fake_qapp = MagicMock()
+    fake_qapp.clipboard.return_value = fake_clipboard
+    with patch("PySide6.QtGui.QGuiApplication", fake_qapp):
+        handle_batch_action(repo, ids, "batch_export", window=MagicMock())
+    # 剪贴板收到 JSON 文本
+    assert fake_clipboard.setText.called
+    exported_text = fake_clipboard.setText.call_args[0][0]
+    assert "批量待办0" in exported_text
+    assert "批量待办1" in exported_text
+
+
+@pytest.mark.unit
+def test_batch_empty_ids_noop(repo: Repository) -> None:
+    """空 id 列表不操作。"""
+    handle_batch_action(repo, [], "batch_done", window=MagicMock())  # 不抛
+
+
+@pytest.mark.unit
+def test_batch_unknown_action_noop(repo: Repository) -> None:
+    """未知 action 不改任何状态。"""
+    ids = _add_todos(repo, 1)
+    handle_batch_action(repo, ids, "batch_bogus", window=MagicMock())
+    # 待办仍是 OPEN
+    open_todos = repo.list_todos(status=TodoStatus.OPEN)
+    assert len(open_todos) == 1
+
+
+@pytest.mark.unit
+def test_batch_clears_selection(repo: Repository) -> None:
+    """批量操作后调用 window._renderer.clear_selection()。"""
+    ids = _add_todos(repo, 1)
+    window = MagicMock()
+    handle_batch_action(repo, ids, "batch_done", window=window)
+    window._renderer.clear_selection.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

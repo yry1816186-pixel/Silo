@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog
 
 from silo.core.models import Priority, Todo, TodoStatus
@@ -138,3 +139,113 @@ class TestTodoCardEditDeleteSignals:
         texts = [a.text() for a in menu.actions() if a.text()]
         assert any("编辑" in t for t in texts)
         assert any("删除" in t for t in texts)
+
+
+class TestTodoCardSelection:
+    """Phase 4 Task 18.3: TodoCard 批量选择 (Ctrl+click)。"""
+
+    def test_card_has_selection_toggled_signal(self, qtbot) -> None:  # type: ignore[no-untyped-def]
+        todo = _make_todo()
+        card = TodoCard(todo=todo, palette=get_palette("midnight"))
+        qtbot.addWidget(card)
+        assert hasattr(card, "selection_toggled")
+
+    def test_default_not_selected(self, qtbot) -> None:  # type: ignore[no-untyped-def]
+        todo = _make_todo()
+        card = TodoCard(todo=todo, palette=get_palette("midnight"))
+        qtbot.addWidget(card)
+        assert card.selected is False
+
+    def test_set_selected_true_emits_signal(self, qtbot) -> None:  # type: ignore[no-untyped-def]
+        todo = _make_todo()
+        card = TodoCard(todo=todo, palette=get_palette("midnight"))
+        qtbot.addWidget(card)
+        captured: list[tuple[int, bool]] = []
+        card.selection_toggled.connect(lambda tid, sel: captured.append((tid, sel)))
+        card.set_selected(True)
+        assert card.selected is True
+        assert captured == [(42, True)]
+
+    def test_set_selected_false_emits_signal(self, qtbot) -> None:  # type: ignore[no-untyped-def]
+        todo = _make_todo()
+        card = TodoCard(todo=todo, palette=get_palette("midnight"))
+        qtbot.addWidget(card)
+        card.set_selected(True)
+        captured: list[tuple[int, bool]] = []
+        card.selection_toggled.connect(lambda tid, sel: captured.append((tid, sel)))
+        card.set_selected(False)
+        assert card.selected is False
+        assert captured == [(42, False)]
+
+    def test_set_selected_idempotent(self, qtbot) -> None:  # type: ignore[no-untyped-def]
+        """重复设同值不发信号。"""
+        todo = _make_todo()
+        card = TodoCard(todo=todo, palette=get_palette("midnight"))
+        qtbot.addWidget(card)
+        card.set_selected(True)
+        count = {"n": 0}
+        card.selection_toggled.connect(lambda *a: count.__setitem__("n", count["n"] + 1))
+        card.set_selected(True)  # 同值
+        assert count["n"] == 0
+
+    def test_selected_has_highlight_border(self, qtbot) -> None:  # type: ignore[no-untyped-def]
+        """选中后 stylesheet 含 border (视觉指示)。"""
+        todo = _make_todo()
+        card = TodoCard(todo=todo, palette=get_palette("midnight"))
+        qtbot.addWidget(card)
+        card.set_selected(True)
+        style = card.styleSheet()
+        assert "border" in style
+
+    def test_ctrl_click_toggles_selection(self, qtbot) -> None:  # type: ignore[no-untyped-def]
+        """Ctrl+左键点击卡片主体切换选中态。"""
+        from PySide6.QtCore import QEvent, QPoint
+        from PySide6.QtGui import QMouseEvent
+
+        todo = _make_todo()
+        card = TodoCard(todo=todo, palette=get_palette("midnight"))
+        qtbot.addWidget(card)
+        pos = QPoint(10, 10)
+        # 构造带 ControlModifier 的左键释放事件 (点在卡片非按钮区)
+        event = QMouseEvent(
+            QEvent.Type.MouseButtonRelease,
+            pos,
+            pos,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+        card.mouseReleaseEvent(event)
+        assert card.selected is True
+        # 再 Ctrl+click 取消
+        event2 = QMouseEvent(
+            QEvent.Type.MouseButtonRelease,
+            pos,
+            pos,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+        card.mouseReleaseEvent(event2)
+        assert card.selected is False
+
+    def test_plain_click_does_not_select(self, qtbot) -> None:  # type: ignore[no-untyped-def]
+        """无修饰键的左键点击不切换选中 (无论点哪里)。"""
+        from PySide6.QtCore import QEvent, QPoint
+        from PySide6.QtGui import QMouseEvent
+
+        todo = _make_todo()
+        card = TodoCard(todo=todo, palette=get_palette("midnight"))
+        qtbot.addWidget(card)
+        pos = QPoint(10, 10)
+        event = QMouseEvent(
+            QEvent.Type.MouseButtonRelease,
+            pos,
+            pos,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        card.mouseReleaseEvent(event)
+        # 无 Ctrl 修饰 → 不切换选中
+        assert card.selected is False

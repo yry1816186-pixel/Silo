@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 
 from silo.core.models import Priority, TodoStatus
 from silo.core.repository import Repository
-from silo.ui.themes.manager import TOKENS, Palette
+from silo.ui.themes.manager import TOKENS, Palette, get_palette
 from silo.ui.widgets.common import EmptyState, SectionHeader, Skeleton, ToastHost
 from silo.ui.widgets.fmt import format_relative, format_size
 from silo.ui.widgets.todo_card import TodoCard
@@ -84,12 +84,17 @@ class ListRenderer:
         toast_host: ToastHost,
         todo_action: SignalInstance,
         file_action: SignalInstance,
+        batch_action: SignalInstance | None = None,
     ) -> None:
         self._stack = stack
         self._toast = toast_host
         self._todo_action = todo_action
         self._file_action = file_action
+        self._batch_action = batch_action
         self._todo_cards: list[TodoCard] = []
+        # Phase 4 Task 18.3: 批量选择状态
+        self._selected_ids: set[int] = set()
+        self._batch_bar: QWidget | None = None
 
     # ------------------------------------------------------------------
     # 三个 tab 的公开入口
@@ -288,9 +293,87 @@ class ListRenderer:
         # Phase 4 Task 18: 编辑 / 删除接线
         card.edit_clicked.connect(lambda tid: self._todo_action.emit(tid, "edit"))
         card.delete_clicked.connect(lambda tid: self._todo_action.emit(tid, "delete"))
+        # Phase 4 Task 18.3: 批量选择
+        card.selection_toggled.connect(self._on_selection_toggled)
         card.postpone_clicked.connect(self._on_postpone)
         self._todo_cards.append(card)
         self._add_widget_to_list(card)
+
+    def _on_selection_toggled(self, todo_id: int, selected: bool) -> None:
+        """Phase 4 Task 18.3: 卡片选中态变化时更新选中集合 + 批量工具栏。"""
+        if selected:
+            self._selected_ids.add(todo_id)
+        else:
+            self._selected_ids.discard(todo_id)
+        self._update_batch_bar()
+
+    def _update_batch_bar(self) -> None:
+        """根据选中数量显示/隐藏批量操作工具栏。"""
+        # 先移除旧的 batch bar
+        if self._batch_bar is not None:
+            self._batch_bar.setParent(None)
+            self._batch_bar.deleteLater()
+            self._batch_bar = None
+
+        if not self._selected_ids or self._batch_action is None:
+            return
+        if self._stack.currentIndex() != 0:  # 仅待办 Tab 显示
+            return
+
+        self._batch_bar = self._make_batch_bar()
+        # 插到列表最顶部 (offline banner 之后, section 之前)
+        layout = self._current_content_layout()
+        layout.insertWidget(0, self._batch_bar)
+
+    def _make_batch_bar(self) -> QWidget:
+        """构造批量操作工具栏 (完成/忽略/推迟/导出)。"""
+        from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton
+
+        p = get_palette("midnight")  # 用稳定 palette (实际渲染时会被主题覆盖)
+        bar = QFrame()
+        bar.setObjectName("batchBar")
+        bar.setStyleSheet(
+            f"QFrame#batchBar {{ background-color: {p.accent}; border-radius: 6px; padding: 6px; }}"
+        )
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(8)
+
+        count_lbl = QLabel(f"已选 {len(self._selected_ids)} 项")
+        count_lbl.setStyleSheet("color: white; font-weight: bold;")
+        layout.addWidget(count_lbl)
+        layout.addStretch()
+
+        for action, label in [
+            ("batch_done", "✓ 完成"),
+            ("batch_dismiss", "✕ 忽略"),
+            ("batch_postpone", "⏰ 推迟 1h"),
+            ("batch_export", "📋 导出"),
+            ("batch_clear", "取消选择"),
+        ]:
+            btn = QPushButton(label)
+            btn.setObjectName("ghost")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda checked=False, a=action: self._emit_batch(a))
+            layout.addWidget(btn)
+        return bar
+
+    def _emit_batch(self, action: str) -> None:
+        """发出批量操作信号 (带选中 id 列表); 'batch_clear' 清除选择。"""
+        if action == "batch_clear":
+            self.clear_selection()
+            return
+        if self._batch_action is not None:
+            ids = sorted(self._selected_ids)
+            self._batch_action.emit(ids, action)
+
+    def clear_selection(self) -> None:
+        """清除所有卡片选中态 (批量操作后或切换 Tab 时调用)。"""
+        for card in self._todo_cards:
+            if card.selected:
+                card.set_selected(False)
+        self._selected_ids.clear()
+        self._update_batch_bar()
 
     def _on_postpone(self, todo_id: int, hours: int) -> None:
         """推迟待办: 通过 todo_action 信号传出, app.py 负责落库。"""

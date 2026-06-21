@@ -675,6 +675,12 @@ def run_app(settings: SiloSettings | None = None) -> int:
     window.file_action.connect(
         lambda file_id, action: app_wiring.handle_file_action(repo, file_id, action)
     )
+    # Phase 4 Task 18.3: 批量操作接线
+    window.batch_action.connect(
+        lambda todo_ids, action: app_wiring.handle_batch_action(
+            repo, todo_ids, action, window=window
+        )
+    )
 
     # 启动调度器
     scheduler.start(run_immediately=True)

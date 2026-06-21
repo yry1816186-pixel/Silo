@@ -48,6 +48,8 @@ class TodoCard(QFrame):
     copy_clicked = Signal(int)
     edit_clicked = Signal(int)  # Phase 4 Task 18.1: 编辑待办
     delete_clicked = Signal(int)  # Phase 4 Task 18.2: 删除待办 (软删除)
+    # Phase 4 Task 18.3: 批量选择
+    selection_toggled = Signal(int, bool)  # (todo_id, selected)
 
     def __init__(
         self,
@@ -62,6 +64,8 @@ class TodoCard(QFrame):
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_context_menu)
+        # Phase 4 Task 18.3: 选中状态 (Ctrl+click 切换)
+        self._selected = False
         self._build_ui()
 
     # ------------------------------------------------------------------
@@ -290,8 +294,17 @@ class TodoCard(QFrame):
     # ------------------------------------------------------------------
 
     def mouseReleaseEvent(self, event) -> None:  # type: ignore[no-untyped-def]  # noqa: N802
-        """点卡片主体 = 查看原文 (避开按钮区域)。"""
+        """点卡片主体 = 查看原文 (避开按钮区域); Ctrl+click = 切换多选。
+
+        Phase 4 Task 18.3: Ctrl+click 优先级最高 (即使点在按钮上也切换选中),
+        避免按钮区域无法多选。
+        """
         if event.button() == Qt.MouseButton.LeftButton:
+            # Phase 4 Task 18.3: Ctrl+click 切换选中 (优先于按钮/查看原文)
+            if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.set_selected(not self._selected)
+                super().mouseReleaseEvent(event)
+                return
             pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
             child = self.childAt(pos)
             while child is not None:
@@ -301,6 +314,30 @@ class TodoCard(QFrame):
                 child = child.parentWidget()
             self.view_context_clicked.emit(self.todo.id or 0)
         super().mouseReleaseEvent(event)
+
+    # ------------------------------------------------------------------
+    # Phase 4 Task 18.3: 批量选择
+    # ------------------------------------------------------------------
+
+    @property
+    def selected(self) -> bool:
+        """是否处于选中态 (用于批量操作)。"""
+        return self._selected
+
+    def set_selected(self, selected: bool) -> None:
+        """设置选中态并刷新视觉 (边框高亮)。"""
+        if self._selected == selected:
+            return
+        self._selected = selected
+        # 选中时加高亮边框
+        p = self.palette
+        if selected:
+            self.setStyleSheet(
+                f"QFrame#card {{ border: 2px solid {p.accent}; border-radius: 8px; }}"
+            )
+        else:
+            self.setStyleSheet("")
+        self.selection_toggled.emit(self.todo.id or 0, selected)
 
 
 # ---------------------------------------------------------------------------

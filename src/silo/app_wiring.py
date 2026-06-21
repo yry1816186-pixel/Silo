@@ -158,6 +158,97 @@ def _undo_delete(repo: Repository, todo_id: int, window: MainWindow) -> None:
         log.debug("撤销删除失败", exc_info=True)
 
 
+def handle_batch_action(
+    repo: Repository,
+    todo_ids: list[int],
+    action: str,
+    *,
+    window: MainWindow,
+) -> None:
+    """Phase 4 Task 18.3: 批量操作多个待办。
+
+    Args:
+        repo: 数据仓库。
+        todo_ids: 选中的待办 id 列表。
+        action: batch_done / batch_dismiss / batch_postpone / batch_export。
+        window: 主窗口 (用于 Toast 反馈 + 刷新)。
+    """
+    from silo.core.events import EventType, get_event_bus
+    from silo.core.feedback import record_todo_dismiss_by_id, record_todo_done_by_id
+
+    if not todo_ids:
+        return
+    n = len(todo_ids)
+
+    if action == "batch_done":
+        for tid in todo_ids:
+            try:
+                record_todo_done_by_id(repo, tid)
+            except Exception:
+                log.debug("批量完成 #%d 失败", tid, exc_info=True)
+        _batch_toast(window, f"已完成 {n} 个待办")
+
+    elif action == "batch_dismiss":
+        for tid in todo_ids:
+            try:
+                record_todo_dismiss_by_id(repo, tid)
+            except Exception:
+                log.debug("批量忽略 #%d 失败", tid, exc_info=True)
+        _batch_toast(window, f"已忽略 {n} 个待办")
+
+    elif action == "batch_postpone":
+        import time as _time
+
+        for tid in todo_ids:
+            todo = repo.get_todo(tid)
+            if todo is not None:
+                base = todo.due_at or _time.time()
+                try:
+                    repo.update_todo_due(tid, base + 3600)  # +1 小时
+                except Exception:
+                    log.debug("批量推迟 #%d 失败", tid, exc_info=True)
+        _batch_toast(window, f"已推迟 {n} 个待办 1 小时")
+
+    elif action == "batch_export":
+        # 导出选中待办为 JSON 到剪贴板
+        import json
+
+        todos_data = []
+        for tid in todo_ids:
+            t = repo.get_todo(tid)
+            if t is not None:
+                todos_data.append(t.model_dump(mode="json"))
+        try:
+            from PySide6.QtGui import QGuiApplication
+
+            QGuiApplication.clipboard().setText(
+                json.dumps(todos_data, ensure_ascii=False, indent=2)
+            )
+            _batch_toast(window, f"已导出 {len(todos_data)} 个待办到剪贴板")
+        except Exception:
+            log.debug("批量导出到剪贴板失败", exc_info=True)
+
+    else:
+        log.warning("未知批量操作: action=%s", action)
+        return
+
+    # 清除选择 + 通知事件总线
+    try:
+        if hasattr(window, "_renderer") and hasattr(window._renderer, "clear_selection"):
+            window._renderer.clear_selection()
+    except Exception:
+        log.debug("清除批量选择失败", exc_info=True)
+    get_event_bus().publish(EventType.TODOS_UPDATED, action=action, count=n)
+
+
+def _batch_toast(window: MainWindow, message: str) -> None:
+    """批量操作后显示 Toast 反馈。"""
+    try:
+        window._toast_host.show(message, severity="success")
+    except Exception:
+        log.debug("批量 Toast 显示失败", exc_info=True)
+
+
 def handle_file_action(repo: Repository, file_id: int, action: str) -> None:
     """主窗口 file_action 信号的处理槽: handled/dismissed/open/reveal。"""
     from silo.core.models import FileStatus
@@ -370,7 +461,7 @@ def setup_tray_and_notifications(
         scheduler.on_refreshed = _combined_callback
 
         # 关闭窗口默认最小化到托盘 (而非退出)
-        window._minimize_to_tray_on_close = True  # type: ignore[attr-defined]  # noqa: SLF001
+        window._minimize_to_tray_on_close = True  # type: ignore[attr-defined]
         return True
     except Exception:
         log.exception("托盘/通知启动失败 (不影响主功能)")
@@ -403,7 +494,7 @@ def setup_reminder_service(app: QApplication, repo: Repository, components: dict
         reminder_svc = ReminderService(repo=repo, notify_fn=_notify_reminder, config=reminder_cfg)
         reminder_timer = QTimer()
         reminder_timer.timeout.connect(reminder_svc.scan_once)
-        reminder_timer.start(reminder_svc._config.scan_interval_seconds * 1000)  # noqa: SLF001
+        reminder_timer.start(reminder_svc._config.scan_interval_seconds * 1000)
         app.setProperty("_reminder_timer", reminder_timer)
         # 启动后 5 秒先扫一次
         QTimer.singleShot(5000, reminder_svc.scan_once)
@@ -434,6 +525,7 @@ def setup_quit_handler(app: QApplication, components: dict[str, Any]) -> None:
 
 
 __all__ = [
+    "handle_batch_action",
     "handle_file_action",
     "handle_todo_action",
     "setup_quit_handler",

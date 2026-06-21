@@ -103,6 +103,8 @@ class MainWindow(QMainWindow):
     refresh_requested = Signal()
     todo_action = Signal(int, str)
     file_action = Signal(int, str)
+    # Phase 4 Task 18.3: 批量操作 (todo_ids, action) — action: batch_done/dismiss/postpone/export
+    batch_action = Signal(list, str)
 
     # Tab 索引
     _TAB_TODO = 0
@@ -197,6 +199,7 @@ class MainWindow(QMainWindow):
             toast_host=self._toast_host,
             todo_action=self.todo_action,
             file_action=self.file_action,
+            batch_action=self.batch_action,  # Phase 4 Task 18.3
         )
 
         # Bug 修复: 订阅数据源健康事件 + 探测初始微信离线状态 (灰显历史)
@@ -681,6 +684,9 @@ class MainWindow(QMainWindow):
         self._search.setEnabled(True)  # 所有 Tab 都可搜
         self._pri_filter.setEnabled(is_todo)
         self._sort.setEnabled(is_todo)
+        # Phase 4 Task 18.3: 切换 Tab 时清除批量选择
+        if not is_todo and hasattr(self._renderer, "clear_selection"):
+            self._renderer.clear_selection()
         self._refresh_display()
 
     def _on_refresh_clicked(self) -> None:
