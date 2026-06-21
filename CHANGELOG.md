@@ -60,6 +60,32 @@ Notion / Linear 级别的商业桌面应用标准。
 - **治理邮箱去占位**: `CODE_OF_CONDUCT.md` / `SECURITY.md` 占位邮箱替换为
   稳定项目邮箱 + GitHub 私密安全建议渠道。
 
+#### Phase 4: 功能完整性 (P1 — 产品力)
+
+- **待办完整生命周期 (Task 18)**: `TodoStatus.DELETED` 软删除 +
+  `Repository.soft_delete_todo` / `restore_todo` / `update_todo_fields`;
+  `TodoEditDialog` (编辑标题/详情/优先级/截止提示); `TodoCard` 菜单加
+  "编辑"/"删除"项 + `edit_clicked`/`delete_clicked` 信号; 删除带撤销 Toast
+  (`show_undo_toast`, 5 秒内点击恢复)。
+- **文件/会话 Tab 交互 (Task 19)**: 所有 Tab 搜索启用 (文件/会话也支持关键词);
+  `render_files`/`render_sessions` 按 `search_text` 过滤; 文件行加 "打开"
+  (`os.startfile`) 和 "文件夹" (`explorer /select`) 按钮, 跨平台 opener。
+- **设置关于/更新 Tab (Task 21)**: 新增 "关于" Tab 含版本信息 + 检查更新按钮
+  (调 `check_for_updates`, 显示结果, 有更新弹对话框提示下载) + 项目链接。
+
+延后 (复杂度高, 建议下一轮独立 spec):
+- **Task 18.3 待办批量操作**: Ctrl+点击多选 + 批量操作栏。
+- **Task 20 AI 助手流式 + Markdown + 工具卡片**: 需 agent `on_chunk` 回调
+  + QTextDocument Markdown 渲染 + 工具调用步骤展开卡片。
+
+#### 全验证 (Phase 6)
+
+- **1089 测试全绿** (连续 2 次运行无 flaky), skipped ≤ 4。
+- **mypy strict**: 78 文件 0 错误。
+- **ruff 全规则**: 0 警告; `ruff format --check`: 0 差异 (159 文件)。
+- **eval golden set**: F1=100% / P=100% / R=100%。
+- **覆盖率**: 非 UI 模块 **80.7%** (gate ≥80%); 整体 73.7% (gate ≥45%)。
+
 ## [4.8.0] — 2026-06-20
 
 ### ♿ UI/UX: 操作按钮无障碍 (屏幕阅读器 + 键盘可达)
