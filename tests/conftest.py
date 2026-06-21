@@ -34,6 +34,7 @@ pytest_markers = (
     "ui: 需要 Qt 环境的 UI 测试",
     "slow: 较慢的测试",
     "windows: 仅 Windows 平台",
+    "benchmark: 性能基准测试 (延迟阈值守护)",
 )
 
 

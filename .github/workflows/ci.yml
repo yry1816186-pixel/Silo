@@ -91,6 +91,11 @@ jobs:
       - name: Run tests
         run: pytest -m "not llm" --cov-report=xml --junitxml=test-results.xml
 
+      # Track C: 性能基准 — 阈值守护热路径延迟 (repo/scoring/parser/agent)
+      # 单独 step 让性能退化在 CI 上显式可见, 不被主测试套件淹没。
+      - name: Performance benchmarks
+        run: pytest tests/bench/ -m benchmark -v --no-cov
+
       - name: Upload coverage to Codecov
         if: matrix.os == 'windows-latest' && matrix.python == '3.12'
         uses: codecov/codecov-action@v4

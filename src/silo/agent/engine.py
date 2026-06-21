@@ -240,9 +240,13 @@ class AgentEngine:
                 if not collected_results:
                     local = self._local_answer(question, error=str(e))
                     if local is not None:
+                        # 本地兜底也要流式输出 (UI 不能因为 LLM 挂了就空白)
+                        _emit_chunks(local.answer)
                         return local
+                answer = self._force_answer(question, collected_results)
+                _emit_chunks(answer)
                 return AgentResponse(
-                    answer=self._force_answer(question, collected_results),
+                    answer=answer,
                     sources=all_sources,
                     tool_calls_made=tool_calls_made,
                     rounds=round_num,
@@ -287,6 +291,8 @@ class AgentEngine:
             if not has_new and collected_results:
                 log.info("所有 tool 调用重复, 切换到强制回答模式")
                 answer = self._force_answer(question, collected_results)
+                # 弱模型卡循环的兜底路径也要流式输出 (这是本地模型最常见的出口)
+                _emit_chunks(answer)
                 return AgentResponse(
                     answer=answer,
                     sources=all_sources,
@@ -352,8 +358,10 @@ class AgentEngine:
 
         # 达到最大轮数 → 强制回答
         log.warning("agent 达到最大轮数 %d, 强制回答", _MAX_ROUNDS)
+        answer = self._force_answer(question, collected_results)
+        _emit_chunks(answer)
         return AgentResponse(
-            answer=self._force_answer(question, collected_results),
+            answer=answer,
             sources=all_sources,
             tool_calls_made=tool_calls_made,
             rounds=_MAX_ROUNDS,

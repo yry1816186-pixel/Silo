@@ -67,6 +67,8 @@ dev = [
     "pytest-cov>=5.0",
     "pytest-xdist>=3.6",
     "pytest-mock>=3.14",
+    # Track C: 性能基准 — 回归守护热路径延迟 (repo/scoring/parser/agent)
+    "pytest-benchmark>=4.0",
     "ruff>=0.5",
     "mypy>=1.10",
     "types-PyYAML",
@@ -293,6 +295,8 @@ markers = [
     "ui: 需要 Qt/显示环境的 UI 测试",
     "slow: 较慢的测试",
     "windows: 仅 Windows 平台",
+    # Track C: 性能基准 — 阈值守护热路径延迟, 单独 CI step 跑
+    "benchmark: 性能基准测试 (延迟阈值守护)",
 ]
 filterwarnings = [
     "error",

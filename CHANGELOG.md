@@ -7,6 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🚀 现象级智能体升级 (Track A-E)
+
+把"工程质量扎实"推进到"智能体真的好用": 引入真实端到端评测、答案有用性
+golden set、性能基准守护、本地模型失败自动降级、规则层独立可测。e2e 测试
+还在第一轮就抓出并修复了一个真实 bug (force_answer 路径流式输出缺失)。
+
+#### Track A1: 真实端到端智能评测 (`tests/integration/test_agent_e2e.py`, +12 tests)
+
+- **不再是 mock-only**: 构造真实的微信解密 DB (contact.db + message_0.db,
+  含 `Msg_<md5(wxid)>` 表 + `Name2Id` + zstd 解压路径), 让真实的
+  `search_messages` 扫真实 SQLite, 真实的 `AgentEngine` 跑完整 tool-use 循环。
+- **覆盖整条智能链路**: 提问 → tool_call → 命中 → 来源归一化 → 答案引用 →
+  兜底降级 → 循环检测 → 流式回调顺序 → 多轮历史带入。
+- **抓出真实 bug**: 发现 `force_answer` 三条出口路径 (LLM 异常 / 重复 tool 检测 /
+  最大轮数) 都没调 `_emit_chunks`, 导致本地小模型最常见的兜底场景下 UI 流式
+  气泡完全不显示。已修复 (`engine.py`)。
+
+#### Track A2: 答案有用性 golden set (`src/silo/agent/qa_eval.py` + 数据集, +4 tests)
+
+- 与现有 `llm/eval.py` (待办抽取 F1) 互补: 后者测"消息里能不能提取待办",
+  本模块测"用户问一句话, agent 回答到底有没有用"。
+- **声明式断言**: `answer_contains` / `answer_not_contains` (防幻觉) /
+  `must_have_source_kind` (引文完整) / `min/max_tool_calls` (真去搜且没卡循环) /
+  `must_mention_chat`。
+- **6 条 golden Q&A** 覆盖事实检索 / 文件查找 / 待办查询 / 无幻觉 / 优先级 /
+  截止时间, 当前有用性 **100%**, 阈值守护 ≥80%。
+
+#### Track B: 本地模型失败自动降级 (`src/silo/llm/fallback.py`, +15 tests)
+
+- **`FallbackProvider`**: 主备 provider 路由, 本地 (快/隐私) 优先, 失败降级到
+  云端 (强/付费)。触发条件: `is_available()=False` / `chat()` 抛异常 /
+  返回空内容 (可选)。
+- **粘性降级**: 一次降级后本次实例生命周期内不回切 primary, 避免本地半死状态下
+  的抖动 (答案忽快忽慢)。
+- **隐私守门**: fallback 是云端但 `cloud_confirmed=False` 时拒绝降级, 宁可失败
+  也不偷偷把数据发云端。
+- 覆盖率 **89%**。
+
+#### Track C: 性能基准守护 (`tests/bench/`, +10 tests, CI step)
+
+- "超强性能"必须有数字, 不能靠感觉。用阈值守护热路径延迟, 真正退化 (10x) 才触发:
+  - `add_todo` < 20ms (含 due_date 解析)
+  - `list_todos` (1000 行) < 50ms
+  - `score_message` < 5ms (每条消息都打分)
+  - `filter_messages` (500 条) < 200ms
+  - `parse_hint_to_due_at` < 10ms
+  - `create_quick_todo` < 20ms
+  - `decompress` < 2ms (每条微信消息都要解压)
+  - agent 引擎开销 (无网络) < 50ms
+- CI 独立 step `Performance benchmarks`, 性能退化显式可见。
+
+#### Track D: 规则层独立可测 (`src/silo/llm/analyzer_rules.py`, +25 tests)
+
+- `analyzer.py` 909→859 行, 把纯正则常量 + 4 个 `@staticmethod` 兜底函数
+  (`looks_like_rule_todo` / `fallback_priority` / `fallback_due_hint` /
+  `fallback_title`) 拆到独立模块。
+- analyzer.py 内部保留私有别名 + 委托调用, **零行为改动**, 向后兼容。
+- 规则层覆盖率 **100%**, 改 prompt 时规则兜底不受影响。
+
+#### 质量门禁
+
+- 测试总数: 1259 → **1325** (+66), 全绿
+- ruff: 0 warnings, mypy strict: 0 errors
+- 新模块覆盖率: analyzer_rules 100% / fallback 89% / qa_eval 87%
+
 ### 🎯 顶级商业化全方位升级 (六阶段质量门禁)
 
 以"零失误 → 覆盖率跃升 → 工程顶级 → 全验证"推进, 使 Silo 达到可对标

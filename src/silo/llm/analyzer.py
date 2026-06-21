@@ -24,6 +24,12 @@ from silo.core.importance import filter_messages, should_analyze_chat
 from silo.core.repository import Repository
 from silo.core.scoring_config import ScoringConfig
 from silo.datasources.base import ChatWindow, RawMessage
+
+# 规则兜底层 (纯正则 + 纯函数) 已拆到 analyzer_rules.py, 这里保留私有别名
+# 保证 analyzer 内部引用 (_FALLBACK_* 等) 不变, 零行为改动。
+from silo.llm.analyzer_rules import (  # noqa: F401 (re-export for backward compat)
+    AT_ME_RE as _AT_ME_RE,
+)
 from silo.llm.prompts import (
     build_batch_user_prompt,
     build_user_prompt,
@@ -40,50 +46,6 @@ from silo.llm.provider import (
 )
 
 log = logging.getLogger(__name__)
-
-_FALLBACK_ACTION_RE = re.compile(
-    r"(请|麻烦|记得|需要|务必|帮我|安排|提交|完成|处理|确认|回复|发送|发我|发给我|"
-    r"上传|报名|缴费|开会|准备|整理|更新|同步|交一下|"
-    r"交(报告|作业|材料|表|报名表|论文|文件|房租|房租|稿)|"
-    r"开个会|开会|会议|合并|写个|写一份|贴给我|贴我|"
-    r"submit|send|reply|confirm|finish|complete|review|merge)",
-    re.IGNORECASE,
-)
-_FALLBACK_DUE_RE = re.compile(
-    r"(今天|今晚|明天|明晚|后天|大后天|本周|这周|下周|下个月|下月|"
-    r"周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|"
-    r"月底|年底|周末|截止|ddl|"
-    r"\d{1,2}\s*[月/\-\.]\s*\d{1,2}\s*[日号]?|"
-    r"\d{1,2}\s*[:：点]\s*\d{0,2}|before|by\s+\w+|due|eod)",
-    re.IGNORECASE,
-)
-_FALLBACK_NEGATIVE_RE = re.compile(
-    r"(不用|无需|不需要|不要|取消|忽略|已完成|已经处理|收到|好的|ok|OK|"
-    r"有人知道|谁知道|有人了解|有人有|请问.{0,8}(吗|么|\?)|"
-    r"什么.{0,12}(吗|么|\?)|有没有.{0,8}(吗|么|\?)|"
-    r"别\s*(?:做|发|发送|交|提交|处理|确认|回复|上传|报名|缴费|开会|准备|"
-    r"整理|更新|同步|管|弄|改|催|提醒|安排|去|去了|再|了))"
-)
-_FALLBACK_NEGATIVE_EXCEPTION_RE = re.compile(r"(不要忘|别忘|别忘了|别忘记|请勿忘)")
-_FALLBACK_STRONG_DIRECT_RE = re.compile(
-    r"(发给我|发我|给我看|回复我|确认一下|处理一下|看一下|贴给我|贴我|"
-    r"把.{0,24}(合同|报告|材料|文件|表|报名表|论文|设计稿|报销).{0,12}(发|发送|交|提交|给我|贴)|"
-    r"把.{0,20}(PR|代码|分支).{0,8}(合并|merge)|"
-    r"写个.{0,12}(文档|方案|总结|复盘|说明)|"
-    r"send\s+me|send\s+the|please\s+submit|please\s+send|can\s+you\s+\w+|could\s+you)",
-    re.IGNORECASE,
-)
-_FALLBACK_URGENT_DUE_RE = re.compile(
-    r"(今天|今晚|明天|明晚|上午|下午|晚上|\d{1,2}\s*[:：点]|today|tonight|tomorrow|eod|by\s+tomorrow)",
-    re.IGNORECASE,
-)
-# 群聊里被 @ (中文 @我/@昵称 / 英文 @me) 视为强定向请求, 等同私聊。
-_AT_ME_RE = re.compile(r"@\s*(?:我|me)\b", re.IGNORECASE)
-# 紧急词: 出现即默认高优先级 (与截止时间无关, 如 "尽快把报销单贴给我")。
-_FALLBACK_URGENT_WORDS_RE = re.compile(
-    r"(尽快|马上|立刻|立即|加急|紧急|急|urgent|asap|immediately)",
-    re.IGNORECASE,
-)
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +118,6 @@ def _make_fingerprint(*parts: str) -> str:
 
 def _normalize(text: str) -> str:
     """归一化文本用于指纹 (去空白 + 小写 + 去标点)。"""
-    import re
 
     text = re.sub(r"\s+", "", text.lower().strip())
     punct = "，。！？、；：''（）()【】[]{}.,!?;:'\"`~@#"
@@ -165,7 +126,6 @@ def _normalize(text: str) -> str:
 
 def _tokenize_for_match(text: str) -> set[str]:
     """中英文混合粗分词, 用于把待办候选归因到原消息。"""
-    import re
 
     normalized = _normalize(text)
     if not normalized:
@@ -427,47 +387,28 @@ class Analyzer:
 
     @staticmethod
     def _looks_like_rule_todo(text: str, *, is_group: bool = False) -> bool:
-        if not text or len(text) > 180:
-            return False
-        if _FALLBACK_NEGATIVE_RE.search(text) and not _FALLBACK_NEGATIVE_EXCEPTION_RE.search(text):
-            return False
-        if _FALLBACK_ACTION_RE.search(text) and _FALLBACK_DUE_RE.search(text):
-            return True
-        # 群聊里被 @ (中文 @我 / 英文 @me) 等同于私聊的强定向请求: 即使没有
-        # 显式截止时间也应保留。无 @ 的群聊保持保守, 避免把面向所有人的闲聊提成待办。
-        targeted = bool(not is_group or _AT_ME_RE.search(text))
-        return targeted and bool(
-            _FALLBACK_ACTION_RE.search(text) and _FALLBACK_STRONG_DIRECT_RE.search(text)
-        )
+        # 委托到 analyzer_rules (逻辑唯一真相源, 便于单独测试)
+        from silo.llm.analyzer_rules import looks_like_rule_todo
+
+        return looks_like_rule_todo(text, is_group=is_group)
 
     @staticmethod
     def _fallback_priority(score: float, due_hint: str, *, text: str = "") -> int:
-        """规则兜底优先级: 紧急词 / 明确当天-明天-具体时点 / 高分 默认高优先级。"""
-        if (
-            score >= 75
-            or _FALLBACK_URGENT_DUE_RE.search(due_hint)
-            or (text and _FALLBACK_URGENT_WORDS_RE.search(text))
-        ):
-            return 1
-        return 2
+        from silo.llm.analyzer_rules import fallback_priority
+
+        return fallback_priority(score, due_hint, text=text)
 
     @staticmethod
     def _fallback_due_hint(text: str) -> str:
-        matches = [
-            m.group(0).strip() for m in _FALLBACK_DUE_RE.finditer(text) if m.group(0).strip()
-        ]
-        return " ".join(matches[:2])
+        from silo.llm.analyzer_rules import fallback_due_hint
+
+        return fallback_due_hint(text)
 
     @staticmethod
     def _fallback_title(text: str) -> str:
-        cleaned = re.sub(r"@\S+", "", text)
-        cleaned = re.sub(r"^(请|麻烦|记得|大家|各位|同学们|老师们)[，,\s]*", "", cleaned)
-        cleaned = re.split(r"[。！？!?；;\n]", cleaned, maxsplit=1)[0].strip()
-        cleaned = re.sub(r"开个会", "开会", cleaned)
-        cleaned = re.sub(r"\s+", " ", cleaned)
-        if len(cleaned) > 42:
-            cleaned = cleaned[:42].rstrip() + "…"
-        return cleaned
+        from silo.llm.analyzer_rules import fallback_title
+
+        return fallback_title(text)
 
     # 提取任务用低温: 待办提取是结构化判断, 不是创作, 低温提升一致性与准确度
     # (实测 config 默认 0.3 下两次同样输入提取数量/内容差异很大)。

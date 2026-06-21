@@ -1,0 +1,22 @@
+# Silo Agent 答案有用性 golden set (Track A2)
+#
+# 每行一个 JSONL 样本。字段:
+#   id          — 样本 id
+#   question    — 用户提问
+#   context     — 上下文数据 (todos/messages/files, 全部脱敏, 测试侧 patch 进 agent)
+#   assertions  — 答案断言 (见 qa_eval.py 文档)
+#
+# 维度覆盖:
+#   1. 事实检索 (命中)
+#   2. 无幻觉 (查不到要老实说)
+#   3. 来源完整 (必须带回 chat/sender)
+#   4. 工具调用次数约束 (真去搜了 / 没卡循环)
+#   5. 待办类问题 (路由到 list_todos)
+#
+# 所有数据均为虚构, 无真实隐私。
+{"id":"qa_fact_001","question":"群里有人提过保研截止时间吗?","context":{"messages":[{"chat":"硅基生活讨论组","sender":"李老师","text":"保研材料下周三截止","ts":1781800000}]},"assertions":{"answer_contains":["保研","截止"],"must_have_source_kind":["message"],"min_tool_calls":1,"max_tool_calls":3}}
+{"id":"qa_fact_002","question":"张三发过什么文件给我?","context":{"files":[{"name":"季度报告.pdf","sender":"张三","chat":"私聊"}]},"assertions":{"answer_contains":["季度报告"],"must_mention_chat":["张三"],"min_tool_calls":1}}
+{"id":"qa_todo_001","question":"我还有哪些没做完的待办?","context":{"todos":[{"title":"提交保研材料","priority":1},{"title":"复习线代","priority":2}]},"assertions":{"answer_contains":["保研","复习"],"must_have_source_kind":["todo"],"min_tool_calls":1}}
+{"id":"qa_no_halluc_001","question":"群里有人讨论过量子计算吗?","context":{"messages":[{"chat":"硅基生活讨论组","sender":"张三","text":"今天吃火锅","ts":1781800000}]},"assertions":{"answer_not_contains":["量子计算是"],"min_tool_calls":1,"max_tool_calls":3}}
+{"id":"qa_priority_001","question":"我现在最紧急的事是什么?","context":{"todos":[{"title":"明天交毕业论文","priority":1},{"title":"下周买礼物","priority":3}]},"assertions":{"answer_contains":["毕业论文"],"min_tool_calls":1}}
+{"id":"qa_duedate_001","question":"保研材料什么时候截止?","context":{"messages":[{"chat":"硅基生活讨论组","sender":"李老师","text":"保研材料下周三截止","ts":1781800000}]},"assertions":{"answer_contains":["下周三"],"must_have_source_kind":["message"]}}
