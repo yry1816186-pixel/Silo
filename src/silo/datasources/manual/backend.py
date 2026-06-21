@@ -397,5 +397,32 @@ class ManualDataSource(AbstractDataSource):
                 )
         yield from seen.values()
 
+    def _fetch_context_impl(
+        self, chat_id: str, around_timestamp: int, count: int = 20
+    ) -> list[RawMessage]:
+        """读取某会话某时间点附近的原始消息。
+
+        Bug 3 修复: 原实现继承默认的 ``return []``, 导致手动导入的待办
+        "查看原文"永远显示"无法加载"。现在从已导入的消息里按 chat_id +
+        时间窗口过滤, 让手动导入的数据源也能查看原文。
+        """
+        if not chat_id or around_timestamp <= 0:
+            return []
+
+        # 时间窗口: count 条 ≈ 每条间隔 5 分钟 (与 wechat backend 一致的粗略估计)
+        half = max(1, count // 2)
+        start_ts = around_timestamp - half * 300
+        end_ts = around_timestamp + half * 300
+
+        results: list[RawMessage] = []
+        for m in self._read_all_messages():
+            if m.chat_id != chat_id:
+                continue
+            if start_ts <= m.timestamp <= end_ts:
+                results.append(m)
+
+        results.sort(key=lambda x: x.timestamp)
+        return results[:count]
+
 
 __all__ = ["SUPPORTED_EXTS", "ManualDataSource"]

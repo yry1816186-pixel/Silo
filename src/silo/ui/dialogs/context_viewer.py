@@ -195,24 +195,61 @@ class ContextViewerDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _load_context(self) -> None:
-        """从数据源加载上下文消息。"""
-        ts = self._todo.source_msg_ts
-        if not ts:
+        """从数据源加载上下文消息。
+
+        三种结局:
+        1. 手动待办 (无真实消息来源) → 准确提示"这是手动添加的, 没有关联原文"
+        2. 有数据源但查不到 → 提示"未找到原文" + 诊断信息 (chat_id/时间)
+        3. 命中 → 渲染
+
+        原实现 (v3) 的 bug:
+        - Bug 1: 手动待办 (source_wxid="manual:quick") 也走 fetch_context,
+          报"无法加载原文"让用户误以为出错了
+        - Bug 2: registry 分支是 dead code (registry 只存类不存实例, 且赋了空列表)
+        - Bug 4: 异常被 log.debug 吞掉, 排障时看不到真实原因
+        """
+        todo = self._todo
+
+        # Bug 1 修复: 手动添加的待办本来就没有原文, 给准确提示而非"加载失败"
+        if _is_manual_source(todo.source_wxid):
             self._show_empty(
-                "📭",
-                "无关联消息",
-                "该待办没有关联原始消息时间戳, 无法查看上下文。",
+                "✍️",
+                "手动添加的待办",
+                "这条待办是你手动添加的, 没有关联的聊天原文。",
             )
             return
 
-        sources = self._data_sources
-        if not sources and self._registry is not None:
-            sources = []
+        # Bug 1 (续): 没有任何来源标识 (source_wxid/source_msg_ts 都空)
+        if not todo.source_wxid or not todo.source_msg_ts:
+            self._show_empty(
+                "📭",
+                "无关联消息",
+                "该待办没有关联原始消息, 无法查看上下文。",
+            )
+            return
 
+        ts = todo.source_msg_ts
+
+        # Bug 2 修复: 删掉 registry dead code 分支
+        # (DataSourceRegistry 只注册类, 不持有运行时实例; 真正的数据源
+        # 实例由 app.py 装配后通过 data_sources 参数传入。原代码
+        # `if not sources and self._registry: sources = []` 是写错的死代码。)
+        sources = self._data_sources
+        if not sources:
+            self._show_empty(
+                "🔌",
+                "未配置数据源",
+                "没有可用的数据源。请在设置里配置微信或手动导入后刷新。",
+            )
+            return
+
+        # Bug 4 修复: 收集每个数据源的失败原因, 不静默吞掉
+        failures: list[str] = []
         for ds in sources:
+            ds_name = ds.__class__.__name__
             try:
                 msgs = ds.fetch_context(
-                    chat_id=self._todo.source_wxid,
+                    chat_id=todo.source_wxid,
                     around_timestamp=ts,
                     count=20,
                 )
@@ -220,18 +257,23 @@ class ContextViewerDialog(QDialog):
                     self._messages = msgs
                     self._render_messages()
                     return
-            except Exception:
-                log.debug(
-                    "数据源 %s 读取上下文失败",
-                    ds.__class__.__name__,
+            except Exception as e:
+                # 升级到 warning + 带上下文 (原来 debug 级, 排障完全看不到)
+                log.warning(
+                    "数据源 %s 读取上下文失败 (chat_id=%s, ts=%s): %s",
+                    ds_name,
+                    todo.source_wxid,
+                    ts,
+                    e,
                     exc_info=True,
                 )
+                failures.append(f"{ds_name}: {e}")
 
-        self._show_empty(
-            "🗂️",
-            "无法加载原文",
-            "可能数据源未配置, 或消息已超过保留期限。",
-        )
+        # 所有数据源都查不到 → 给用户可诊断的提示
+        hint = "可能消息已超过保留期限, 或会话 ID 不匹配。"
+        if failures:
+            hint += f"\n\n诊断: {'; '.join(failures[:2])}"
+        self._show_empty("🗂️", "未找到原文", hint)
 
     # ------------------------------------------------------------------
     # 渲染
@@ -340,6 +382,21 @@ def _is_self_message(msg: object) -> bool:
     sender_id = str(getattr(msg, "sender_id", "") or "").lower()
     sender_display = str(getattr(msg, "sender_display", "") or "").strip().lower()
     return sender_display in {"me", "我", "自己"} or sender_id in {"me", "self"}
+
+
+# 手动添加的待办 source_wxid 前缀 (与 quick_add.py / manual backend 约定一致)
+_MANUAL_SOURCE_PREFIXES = ("manual:", "quick:")
+
+
+def _is_manual_source(source_wxid: str) -> bool:
+    """判断 source_wxid 是否指向手动添加的来源 (没有真实聊天原文)。
+
+    quick_add.py 存 ``"manual:quick"``, 手动导入存 ``"manual:<file>"``。
+    这些待办本来就没有关联的聊天消息, "查看原文"应给准确提示而非"加载失败"。
+    """
+    if not source_wxid:
+        return False
+    return any(source_wxid.startswith(p) for p in _MANUAL_SOURCE_PREFIXES)
 
 
 __all__ = ["ContextViewerDialog"]

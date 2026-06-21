@@ -235,3 +235,113 @@ def test_context_manager() -> None:
     with ManualDataSource({}) as ds:
         assert ds._closed is False
     assert ds._closed is True
+
+
+# ---------------------------------------------------------------------------
+# Bug 3 修复: _fetch_context_impl (原默认返回 [], 导致手动导入待办无法查看原文)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_fetch_context_returns_messages_around_timestamp(tmp_path: Path) -> None:
+    """fetch_context 按 chat_id + 时间窗口返回附近消息。"""
+    f = tmp_path / "msgs.jsonl"
+    base_ts = 2_000_000
+    lines = []
+    # chat_id=c1 的 5 条消息, 围绕 base_ts
+    for i, offset in enumerate([-600, -300, 0, 300, 600]):
+        lines.append(
+            json.dumps(
+                {
+                    "timestamp": base_ts + offset,
+                    "chat_id": "c1",
+                    "chat_display": "张三",
+                    "sender_id": "s1",
+                    "sender_display": "李四",
+                    "msg_type": "text",
+                    "text": f"消息{i}",
+                }
+            )
+        )
+    # 另一个会话的消息 (应被过滤)
+    lines.append(
+        json.dumps(
+            {
+                "timestamp": base_ts,
+                "chat_id": "c2",
+                "chat_display": "王五",
+                "sender_id": "s2",
+                "sender_display": "王五",
+                "msg_type": "text",
+                "text": "不应出现",
+            }
+        )
+    )
+    f.write_text("\n".join(lines), encoding="utf-8")
+
+    ds = ManualDataSource({"import_file": str(f)})
+    msgs = ds.fetch_context(chat_id="c1", around_timestamp=base_ts, count=20)
+
+    # 应只返回 c1 的消息, 不含 c2
+    assert len(msgs) == 5
+    assert all(m.chat_id == "c1" for m in msgs)
+    # 按时间升序
+    assert msgs == sorted(msgs, key=lambda m: m.timestamp)
+
+
+@pytest.mark.unit
+def test_fetch_context_empty_for_nonexistent_chat(tmp_path: Path) -> None:
+    """chat_id 不存在时返回空 (不抛异常)。"""
+    f = tmp_path / "msgs.jsonl"
+    f.write_text(
+        json.dumps(
+            {
+                "timestamp": 1_000_000,
+                "chat_id": "c1",
+                "chat_display": "x",
+                "sender_id": "s",
+                "sender_display": "s",
+                "msg_type": "text",
+                "text": "hi",
+            }
+        ),
+        encoding="utf-8",
+    )
+    ds = ManualDataSource({"import_file": str(f)})
+    msgs = ds.fetch_context(chat_id="nonexistent", around_timestamp=1_000_000, count=20)
+    assert msgs == []
+
+
+@pytest.mark.unit
+def test_fetch_context_respects_count(tmp_path: Path) -> None:
+    """count 限制返回条数。"""
+    f = tmp_path / "msgs.jsonl"
+    base = 3_000_000
+    lines = [
+        json.dumps(
+            {
+                "timestamp": base + i * 10,
+                "chat_id": "c1",
+                "chat_display": "x",
+                "sender_id": "s",
+                "sender_display": "s",
+                "msg_type": "text",
+                "text": f"m{i}",
+            }
+        )
+        for i in range(50)
+    ]
+    f.write_text("\n".join(lines), encoding="utf-8")
+
+    ds = ManualDataSource({"import_file": str(f)})
+    msgs = ds.fetch_context(chat_id="c1", around_timestamp=base + 250, count=5)
+    assert len(msgs) <= 5
+
+
+@pytest.mark.unit
+def test_fetch_context_invalid_params_return_empty(tmp_path: Path) -> None:
+    """无效参数 (空 chat_id / ts<=0) 返回空, 不抛异常。"""
+    ds = ManualDataSource({"import_dir": str(tmp_path)})
+    assert ds.fetch_context("", 1_000_000, 20) == []
+    assert ds.fetch_context("c1", 0, 20) == []
+    assert ds.fetch_context("c1", -1, 20) == []

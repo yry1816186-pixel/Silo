@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🐛 修复"查看原文"功能 (4 个叠加 bug)
+
+用户反馈"显示无法查看原文"。根因是 4 个互相独立的 bug 叠加, 任何一个触发
+都会让用户看到误导性的"无法加载原文"或"无关联消息"。
+
+#### Bug 1 (最常见): 手动添加的待办被误报为"加载失败"
+
+`quick_add.py` 存的待办 `source_wxid="manual:quick"`, 本来就没有聊天原文。
+但 `context_viewer._load_context` 对所有待办一视同仁地调 `fetch_context`,
+WeChat backend 用 `md5("manual:quick")` 找表当然找不到 → 显示"无法加载原文",
+让用户误以为出错了。
+
+**修复**: 新增 `_is_manual_source()` 判定 (`manual:` / `quick:` 前缀),
+手动待办显示准确的"这是手动添加的, 没有关联原文"。
+
+#### Bug 2: registry 死代码分支
+
+```python
+if not sources and self._registry is not None:
+    sources = []  # ← dead code! 赋了空列表, 循环根本不执行
+```
+
+`DataSourceRegistry` 只注册**类**, 不持有运行时实例; app_wiring 传的
+`data_sources` (实例列表) 才是唯一可用来源。这个分支永远拿不到数据源。
+
+**修复**: 删除死代码分支。data_sources 为空时直接提示"未配置数据源"。
+
+#### Bug 3: ManualDataSource 没实现 fetch_context
+
+`AbstractDataSource._fetch_context_impl` 默认返回 `[]`。手动导入的
+`ManualDataSource` 没覆盖它, 导致即使走对分支也永远返回空。
+
+**修复**: 实现 `_fetch_context_impl`, 从已导入消息按 chat_id + 时间窗口过滤。
+手动导入的待办现在也能查看原文。
+
+#### Bug 4: 异常被静默吞掉
+
+```python
+except Exception:
+    log.debug(...)  # ← debug 级, 排障时完全看不到
+```
+
+数据源读取失败的真实原因 (表不存在 / 解密失败 / chat_id 错) 被吞掉,
+用户和开发者都看不到。
+
+**修复**: 升级到 `log.warning` + 带 chat_id/ts 上下文; "未找到原文"提示
+里附诊断信息 (哪个数据源、什么错误)。
+
+#### 测试
+
+- `tests/unit/ui/test_context_viewer.py` (+11 tests): 覆盖 4 个场景
+  (手动待办 / 无数据源 / 正常命中 / 异常不吞) + `_is_manual_source` 纯函数
+- `tests/unit/datasources/test_manual_backend.py` (+4 tests):
+  `_fetch_context_impl` 的命中/空/count 限制/无效参数
+
 ### 🚀 现象级智能体升级 (Track A-E)
 
 把"工程质量扎实"推进到"智能体真的好用": 引入真实端到端评测、答案有用性
