@@ -72,19 +72,23 @@ Notion / Linear 级别的商业桌面应用标准。
   (`os.startfile`) 和 "文件夹" (`explorer /select`) 按钮, 跨平台 opener。
 - **设置关于/更新 Tab (Task 21)**: 新增 "关于" Tab 含版本信息 + 检查更新按钮
   (调 `check_for_updates`, 显示结果, 有更新弹对话框提示下载) + 项目链接。
-
-延后 (复杂度高, 建议下一轮独立 spec):
-- **Task 18.3 待办批量操作**: Ctrl+点击多选 + 批量操作栏。
-- **Task 20 AI 助手流式 + Markdown + 工具卡片**: 需 agent `on_chunk` 回调
-  + QTextDocument Markdown 渲染 + 工具调用步骤展开卡片。
+- **待办批量操作 (Task 18.3)**: `TodoCard` Ctrl+click 切换选中 (高亮边框) +
+  `selection_toggled` 信号; `ListRenderer` 批量工具栏 (完成/忽略/推迟1h/
+  导出剪贴板/取消选择); `handle_batch_action` 落库 + Toast 反馈; 切 Tab 清除选择。
+- **AI 助手流式 + Markdown + 来源 Chip (Task 20)**: `AgentEngine.run` 加
+  `on_chunk` (最终答案分块流式) + `on_tool_call` (工具调用步骤) 回调;
+  `AIAssistantDialog` 用 `QTextBrowser.setMarkdown` 渲染 (代码块/列表/加粗),
+  来源渲染为可点击 Chip (点击触发 `source_clicked` 信号跳转上下文),
+  `_on_agent_chunk` 流式追加 + `_on_agent_tool_call` 更新工具步骤标签。
 
 #### 全验证 (Phase 6)
 
-- **1089 测试全绿** (连续 2 次运行无 flaky), skipped ≤ 4。
+- **1118 测试全绿** (连续 2 次运行无 flaky), skipped ≤ 4。
 - **mypy strict**: 78 文件 0 错误。
-- **ruff 全规则**: 0 警告; `ruff format --check`: 0 差异 (159 文件)。
+- **ruff 全规则**: 0 警告; `ruff format --check`: 0 差异 (160 文件)。
 - **eval golden set**: F1=100% / P=100% / R=100%。
-- **覆盖率**: 非 UI 模块 **80.7%** (gate ≥80%); 整体 73.7% (gate ≥45%)。
+- **覆盖率**: 非 UI 模块 **80.7%** (gate ≥80%); 整体 75.1% (gate ≥45%);
+  UI 模块 60.2% (offscreen Qt 测试)。
 
 ## [4.8.0] — 2026-06-20
 
