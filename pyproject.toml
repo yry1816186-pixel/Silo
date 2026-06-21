@@ -281,10 +281,10 @@ addopts = [
     "--cov-report=term-missing",
     "--cov-report=html:htmlcov",
     # Phase 5: 强制覆盖率门禁 (非 UI 模块已达 80%+, UI 在 mypy/coverage 中已豁免)
-    # 注意: cov-fail-under 对包含未测 UI 的整体包偏严, 这里用相对合理的 45%
-    # (UI 模块大量依赖 Qt offscreen, 难以在 CI 全覆盖); 非 UI 子集覆盖率 ≥80%
+    # 注意: cov-fail-under 对包含未测 UI 的整体包偏严, 这里用相对合理的 70%
+    # (UI 模块大量依赖 Qt offscreen, 难以在 CI 全覆盖); 非 UI 子集覆盖率 ≥82%
     # 由独立 CI step 校验。保留门禁避免非 UI 覆盖率回退。
-    "--cov-fail-under=45",
+    "--cov-fail-under=70",
 ]
 markers = [
     "unit: 单元测试 (纯逻辑, 无外部依赖)",
