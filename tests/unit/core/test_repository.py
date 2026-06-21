@@ -379,14 +379,17 @@ def test_update_todo_fields_all(repo: Repository) -> None:
     repo.add_todo(fingerprint="fp", title="原标题", detail="原详情", priority=Priority.LOW)
     todo = repo.list_todos()[0]
 
-    assert repo.update_todo_fields(
-        todo.id,
-        title="新标题",
-        detail="新详情",
-        priority=Priority.HIGH,
-        due_hint="明天下午",
-        due_at=2000000000.0,
-    ) is True
+    assert (
+        repo.update_todo_fields(
+            todo.id,
+            title="新标题",
+            detail="新详情",
+            priority=Priority.HIGH,
+            due_hint="明天下午",
+            due_at=2000000000.0,
+        )
+        is True
+    )
 
     updated = repo.get_todo(todo.id)
     assert updated is not None

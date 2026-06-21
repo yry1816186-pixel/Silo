@@ -93,6 +93,8 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._build_datasources_tab(settings), "🔌  数据源")
         tabs.addTab(self._build_companion_tab(settings), "💬  微信联动")
         tabs.addTab(self._build_privacy_tab(settings), "🔒  隐私")
+        # Phase 4 Task 21: 关于/更新 Tab
+        tabs.addTab(self._build_about_tab(settings), "ℹ️  关于")
         layout.addWidget(tabs)
 
         # 确定/取消 + 恢复默认 (v3)
@@ -512,6 +514,107 @@ class SettingsDialog(QDialog):
         form.addRow(budget_group)
 
         return tab
+
+    def _build_about_tab(self, settings: SiloSettings) -> QWidget:
+        """Phase 4 Task 21: 关于 + 检查更新 Tab。"""
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(12)
+
+        try:
+            from silo import __version__
+
+            version = __version__
+        except Exception:
+            version = "未知"
+
+        # 应用信息
+        info = QLabel(
+            f"<h3>思路 Silo</h3>"
+            f"<p>版本: <b>{version}</b></p>"
+            f"<p>本地优先的智能事务助手</p>"
+            f"<p style='color: gray;'>本地 LLM 从你的聊天源增量提取待办、文件与会话摘要</p>"
+        )
+        info.setTextFormat(_Qt.TextFormat.RichText)
+        info.setWordWrap(True)
+        layout.addWidget(info)
+
+        # 检查更新按钮
+        from PySide6.QtWidgets import QPushButton
+
+        self._check_update_btn = QPushButton("🔄 检查更新")
+        self._check_update_btn.setObjectName("primary")
+        self._check_update_btn.setCursor(_Qt.CursorShape.PointingHandCursor)
+        self._check_update_btn.clicked.connect(self._on_check_update_clicked)
+        layout.addWidget(self._check_update_btn)
+
+        self._update_status_label = QLabel("")
+        self._update_status_label.setWordWrap(True)
+        self._update_status_label.setStyleSheet("color: gray; padding: 4px;")
+        layout.addWidget(self._update_status_label)
+
+        # 链接
+        links = QLabel(
+            "<a href='https://github.com/yry1816186-pixel/Silo'>🏠 项目主页</a> · "
+            "<a href='https://github.com/yry1816186-pixel/Silo/releases'>📦 下载</a> · "
+            "<a href='https://github.com/yry1816186-pixel/Silo/issues'>🐛 反馈</a>"
+        )
+        links.setTextFormat(_Qt.TextFormat.RichText)
+        links.setOpenExternalLinks(True)
+        layout.addWidget(links)
+
+        layout.addStretch()
+        return tab
+
+    def _on_check_update_clicked(self) -> None:
+        """Phase 4 Task 21.2: 检查更新 (调用 updater, 显示结果)。"""
+        self._check_update_btn.setEnabled(False)
+        self._update_status_label.setText("正在检查更新...")
+        self._update_status_label.setStyleSheet("color: gray;")
+
+        try:
+            from silo import __version__
+            from silo.platform.updater import check_for_updates
+
+            result = check_for_updates(current_version=__version__)
+            if result.error:
+                self._update_status_label.setText(f"✗ 检查失败: {result.error}")
+                self._update_status_label.setStyleSheet(f"color: {_current_accent_warning()};")
+            elif result.available and result.latest is not None:
+                info = result.latest
+                self._update_status_label.setText(
+                    f"✓ 发现新版本: {info.version}\n"
+                    f"  发布时间: {info.released_at}\n"
+                    f"  更新说明: {info.notes[:200]}"
+                )
+                self._update_status_label.setStyleSheet(f"color: {_current_accent_info()};")
+                # 提示用户去 Releases 下载 (apply_update 需要单独的下载对话框)
+                from PySide6.QtWidgets import QMessageBox
+
+                ret = QMessageBox.information(
+                    self,
+                    "发现新版本",
+                    f"新版本 {info.version} 已发布。\n是否前往下载页?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if ret == QMessageBox.StandardButton.Yes:
+                    from PySide6.QtCore import QUrl
+                    from PySide6.QtGui import QDesktopServices
+
+                    QDesktopServices.openUrl(
+                        QUrl("https://github.com/yry1816186-pixel/Silo/releases")
+                    )
+            else:
+                self._update_status_label.setText("✓ 已是最新版本")
+                self._update_status_label.setStyleSheet("color: green;")
+        except ImportError:
+            self._update_status_label.setText("⚠ 更新器不可用, 请手动前往 Releases 检查")
+            self._update_status_label.setStyleSheet(f"color: {_current_accent_warning()};")
+        except Exception as e:
+            self._update_status_label.setText(f"✗ 检查异常: {e}")
+            self._update_status_label.setStyleSheet(f"color: {_current_accent_warning()};")
+        finally:
+            self._check_update_btn.setEnabled(True)
 
     # ---- 填充与提取 ----
 

@@ -811,7 +811,6 @@ class MainWindow(QMainWindow):
         except Exception:
             log.debug("撤销 Toast 显示失败", exc_info=True)
 
-
     def _refresh_display_impl(self) -> None:
         # 渲染逻辑委托给 ListRenderer (渲染层拆分, 见 ui/list_renderer.py)
         ctx = RenderContext(
