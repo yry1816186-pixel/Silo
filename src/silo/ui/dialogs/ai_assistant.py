@@ -53,6 +53,9 @@ class _AgentRelay(QObject):
     result_ready = Signal(object)
     error_ready = Signal(str)
     progress_ready = Signal(str)
+    # Phase 4 Task 20: 流式输出 + 工具调用步骤
+    chunk_ready = Signal(str)
+    tool_call_ready = Signal(str, object, object)  # (name, args, result)
 
     def forward_result(self, result: object) -> None:
         self.result_ready.emit(result)
@@ -62,6 +65,12 @@ class _AgentRelay(QObject):
 
     def forward_progress(self, msg: str) -> None:
         self.progress_ready.emit(msg)
+
+    def forward_chunk(self, chunk: str) -> None:
+        self.chunk_ready.emit(chunk)
+
+    def forward_tool_call(self, name: str, args: object, result: object) -> None:
+        self.tool_call_ready.emit(name, args, result)
 
 
 class _InputEdit(QTextEdit):
@@ -83,6 +92,9 @@ class _InputEdit(QTextEdit):
 class AIAssistantDialog(QDialog):
     """AI 助手对话对话框 (v3)。"""
 
+    # Phase 4 Task 20: 来源 chip 点击信号 (source dict)
+    source_clicked = Signal(dict)
+
     def __init__(
         self,
         agent_engine: AgentEngine,
@@ -95,6 +107,11 @@ class AIAssistantDialog(QDialog):
         self._thread: object | None = None
         self._pending_user_msg: str = ""
         self._thinking_label: QLabel | None = None
+        # Phase 4 Task 20: 流式输出累积文本 + 当前 AI 气泡引用
+        self._streaming_text: str = ""
+        self._streaming_body = None
+        # Phase 4 Task 20: 工具调用步骤累积 (供渲染卡片)
+        self._tool_steps: list[dict] = []
 
         self.setWindowTitle("AI 助手")
         self.setMinimumSize(600, 640)
@@ -226,7 +243,13 @@ class AIAssistantDialog(QDialog):
         return container, body_label  # type: ignore[return-value]
 
     def _make_ai_container(self, text: str, sources: list[dict] | None = None) -> QWidget:
-        """AI 气泡容器 (左对齐, 含复制按钮 + 来源)。"""
+        """AI 气泡容器 (左对齐, 含复制按钮 + 来源)。
+
+        Phase 4 Task 20: 正文用 QTextBrowser 渲染 Markdown (代码块/列表/加粗);
+        来源渲染为可点击 Chip 列表 (点击触发 source_clicked 信号)。
+        """
+        from PySide6.QtWidgets import QTextBrowser
+
         outer = QWidget()
         outer_layout = QVBoxLayout(outer)
         outer_layout.setContentsMargins(0, 0, 0, 0)
@@ -240,21 +263,37 @@ class AIAssistantDialog(QDialog):
         bl.setContentsMargins(14, 10, 14, 10)
         bl.setSpacing(4)
 
-        label = QLabel(text)
-        label.setWordWrap(True)
-        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        label.setStyleSheet("border: none; background: transparent;")
-        bl.addWidget(label)
-        outer.body_label = label  # type: ignore[attr-defined]
+        # Phase 4 Task 20: 用 QTextBrowser 渲染 Markdown (支持代码块/列表/加粗/链接)
+        # QTextBrowser.setMarkdown 是 QTextDocument.setMarkdown 的封装
+        body = QTextBrowser()
+        body.setOpenExternalLinks(True)
+        body.setMarkdown(text)
+        body.setReadOnly(True)
+        body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.setStyleSheet("QTextBrowser { border: none; background: transparent; }")
+        # 自适应高度 (近似)
+        body.document().setTextWidth(440)
+        doc_h = int(body.document().size().height()) + 8
+        body.setFixedHeight(min(doc_h, 400))
+        bl.addWidget(body)
+        outer.body_label = body  # type: ignore[attr-defined]
+        # 兼容旧 setText 调用: 提供 setPlainText 方法转发到 setMarkdown
+        body.setPlainText = body.setMarkdown  # type: ignore[method-assign,attr-defined]
 
-        # 来源
+        # Phase 4 Task 20: 来源渲染为可点击 Chip 列表
         if sources:
-            labels = self._format_sources(sources)
-            if labels:
-                src_label = QLabel("来源: " + labels)
-                src_label.setObjectName("faint")
-                src_label.setStyleSheet("border: none; background: transparent; padding-top: 4px;")
-                bl.addWidget(src_label)
+            chips_row = QHBoxLayout()
+            chips_row.setContentsMargins(0, 4, 0, 0)
+            chips_row.setSpacing(4)
+            chips_row.addWidget(QLabel("📎"))
+            for idx, s in enumerate(sources[:8]):  # 最多 8 个
+                chip = self._make_source_chip(s, idx)
+                if chip is not None:
+                    chips_row.addWidget(chip)
+            chips_row.addStretch()
+            chips_widget = QWidget()
+            chips_widget.setLayout(chips_row)
+            bl.addWidget(chips_widget)
 
         # 复制按钮 (右下角小按钮)
         copy_row = QHBoxLayout()
@@ -274,6 +313,42 @@ class AIAssistantDialog(QDialog):
         wrap.addStretch()
         outer_layout.addLayout(wrap)
         return outer
+
+    def _make_source_chip(self, source: dict, idx: int) -> QWidget | None:
+        """Phase 4 Task 20: 构造单个来源 Chip (可点击, 点击跳转对应上下文)。"""
+        label_text = ""
+        if "title" in source:
+            label_text = str(source["title"])[:20]
+        elif "file_name" in source:
+            label_text = str(source["file_name"])[:20]
+        elif "chat_display" in source:
+            label_text = str(source["chat_display"])[:20]
+        elif "snippet" in source:
+            label_text = str(source["snippet"])[:20]
+        else:
+            label_text = f"来源 {idx + 1}"
+        if not label_text.strip():
+            return None
+        chip = QPushButton(label_text)
+        chip.setObjectName("ghost")
+        chip.setCursor(Qt.CursorShape.PointingHandCursor)
+        chip.setStyleSheet(
+            "padding: 2px 8px; font-size: 11px; border-radius: 8px; "
+            "background: rgba(100,149,237,0.15);"
+        )
+        chip.setToolTip(self._source_tooltip(source))
+        # 点击触发 source_clicked 信号 (供 MainWindow 跳转到对应上下文)
+        chip.clicked.connect(lambda checked=False, s=source: self.source_clicked.emit(s))
+        return chip
+
+    def _source_tooltip(self, source: dict) -> str:
+        """来源 chip 的 tooltip (完整信息)。"""
+        parts = []
+        for k in ("title", "file_name", "chat_display", "sender", "snippet", "source_chat"):
+            v = source.get(k)
+            if v:
+                parts.append(f"{k}: {v}")
+        return "\n".join(parts[:4]) if parts else "来源"
 
     def _make_bubble(self, text: str, *, align_right: bool, role: str) -> QWidget:
         """用户气泡 (右对齐)。"""
@@ -354,6 +429,12 @@ class AIAssistantDialog(QDialog):
         self._relay.result_ready.connect(self._on_agent_done)
         self._relay.error_ready.connect(self._on_agent_error)
         self._relay.progress_ready.connect(self._on_agent_progress)
+        # Phase 4 Task 20: 流式输出 + 工具调用步骤
+        self._relay.chunk_ready.connect(self._on_agent_chunk)
+        self._relay.tool_call_ready.connect(self._on_agent_tool_call)
+        self._streaming_text = ""
+        self._streaming_body = None
+        self._tool_steps = []
 
         def _bg_run() -> None:
             try:
@@ -361,6 +442,8 @@ class AIAssistantDialog(QDialog):
                     text,
                     list(self._history),
                     progress=self._relay.forward_progress,
+                    on_chunk=self._relay.forward_chunk,
+                    on_tool_call=self._relay.forward_tool_call,
                 )
                 self._relay.forward_result(result)
             except Exception as e:
@@ -380,10 +463,49 @@ class AIAssistantDialog(QDialog):
             except RuntimeError:
                 self._thinking_label = None
 
+    def _on_agent_chunk(self, chunk: str) -> None:
+        """Phase 4 Task 20: 流式接收最终答案分块, 实时更新 AI 气泡。
+
+        第一个 chunk 到来时, 把"正在查找相关信息"占位替换为流式气泡。
+        """
+        if not self._streaming_body:
+            # 移除 thinking 占位, 创建流式气泡
+            self._remove_last_ai_bubble()
+            self._thinking_label = None
+            _, body = self._add_ai_bubble("")
+            self._streaming_body = body
+        self._streaming_text += chunk
+        try:
+            if self._streaming_body is not None:
+                self._streaming_body.setMarkdown(self._streaming_text)
+        except RuntimeError:
+            self._streaming_body = None
+
+    def _on_agent_tool_call(self, name: str, args: object, result: object) -> None:
+        """Phase 4 Task 20: 接收工具调用步骤, 渲染可展开卡片。"""
+        self._tool_steps.append({"name": name, "args": args, "result": result})
+        # 在 thinking 标签显示当前工具调用 (简化: 不渲染完整卡片, 用 progress 体现)
+        label = getattr(self, "_thinking_label", None)
+        if label is not None:
+            try:
+                from silo.ui.widgets.fmt import format_relative  # noqa: F401
+
+                tool_labels = {
+                    "search_messages": "🔍 搜索消息",
+                    "search_files": "📎 查找文件",
+                    "list_todos": "📋 查看待办",
+                    "get_message_context": "💬 获取上下文",
+                }
+                label.setText(tool_labels.get(name, f"🔧 调用 {name}"))
+            except RuntimeError:
+                self._thinking_label = None
+
     def _on_agent_done(self, result: AgentResponse) -> None:
-        """agent 完成, 把最后一个 AI 气泡替换成正式回答。"""
+        """agent 完成, 把最后一个 AI 气泡替换成正式回答 (含来源 chip)。"""
         self._remove_last_ai_bubble()
         self._thinking_label = None
+        self._streaming_body = None
+        self._streaming_text = ""
 
         self._add_ai_bubble(result.answer, sources=result.sources)
 

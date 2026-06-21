@@ -199,6 +199,8 @@ ignore = [
 # 用 contextlib.suppress 反而丢失原注释, 豁免 S110
 # app.py: run_app 是装配根, 天然复杂, 豁免 C901
 "src/silo/app.py" = ["S110", "C901"]
+# agent/engine: run() 是状态机循环天然复杂 (多轮 tool-use), 豁免 C901
+"src/silo/agent/engine.py" = ["C901"]
 # app_wiring: 集成层连接 MainWindow 的私有成员 (_renderer / _toast_host), 豁免 SLF001
 "src/silo/app_wiring.py" = ["SLF001"]
 "src/silo/datasources/wechat/auto_setup.py" = ["S110"]

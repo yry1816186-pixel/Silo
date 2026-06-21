@@ -154,6 +154,8 @@ class AgentEngine:
         history: list[MessageDict] | None = None,
         *,
         progress: Callable[[str], None] | None = None,
+        on_chunk: Callable[[str], None] | None = None,
+        on_tool_call: Callable[[str, dict[str, Any], list[dict[str, Any]]], None] | None = None,
     ) -> AgentResponse:
         """执行 agent 循环。
 
@@ -162,6 +164,10 @@ class AgentEngine:
             history: 多轮对话历史。
             progress: 可选进度回调, 接收阶段描述字符串 (如 "正在搜索消息…")。
                 UI 可据此实时更新"思考中"气泡, 避免用户干等无反馈。
+            on_chunk: Phase 4 Task 20: 最终答案文本的流式回调。
+                agent 在产出最终回答时分块调用 (模拟流式输出, 让 UI 实时追加)。
+            on_tool_call: Phase 4 Task 20: 工具调用步骤回调 (tool_name, args, result)。
+                UI 据此渲染可展开的工具调用卡片。
         """
         if not question.strip():
             return AgentResponse(answer="问题不能为空", error="empty_question")
@@ -177,6 +183,28 @@ class AgentEngine:
                     progress(msg)
                 except Exception:
                     log.debug("agent progress 回调异常", exc_info=True)
+
+        def _emit_tool_call(name: str, args: dict[str, Any], result: list[dict[str, Any]]) -> None:
+            if on_tool_call is not None:
+                try:
+                    on_tool_call(name, args, result)
+                except Exception:
+                    log.debug("on_tool_call 回调异常", exc_info=True)
+
+        def _emit_chunks(text: str) -> None:
+            """Phase 4 Task 20: 把最终答案分块发出 (模拟流式)。"""
+            if on_chunk is None or not text:
+                return
+            try:
+                # 按句号/换行分块 (中文句号、英文句号、换行)
+                import re
+
+                parts = re.split(r"(?<=[。\n!?])|(?<=\.\s)", text)
+                for part in parts:
+                    if part.strip():
+                        on_chunk(part)
+            except Exception:
+                log.debug("on_chunk 回调异常", exc_info=True)
 
         messages: list[MessageDict] = [
             {"role": "system", "content": AGENT_SYSTEM_PROMPT_ZH},
@@ -224,8 +252,11 @@ class AgentEngine:
             # 没有 tool_call → 最终回答
             if not response.tool_calls:
                 log.info("agent 完成 (%d 轮, %d tool_calls)", round_num, tool_calls_made)
+                final_answer = response.content or self._force_answer(question, collected_results)
+                # Phase 4 Task 20: 流式输出最终答案
+                _emit_chunks(final_answer)
                 return AgentResponse(
-                    answer=response.content or self._force_answer(question, collected_results),
+                    answer=final_answer,
                     sources=all_sources,
                     tool_calls_made=tool_calls_made,
                     rounds=round_num,
@@ -288,6 +319,8 @@ class AgentEngine:
                 log.info("agent 调用 tool: %s(%s)", tool_name, tool_args)
                 _notify(_TOOL_PROGRESS_LABEL.get(tool_name, "正在检索"))
                 result = self._execute_tool(tool_name, tool_args)
+                # Phase 4 Task 20: 通知 UI 渲染工具调用卡片
+                _emit_tool_call(tool_name, tool_args, result)
 
                 # 收集来源 (所有工具, 去重)
                 # 每个工具返回的 dict 字段不同, 这里统一归一化出可展示的来源卡片信息。
