@@ -80,18 +80,23 @@ def test_errors_raisable_and_catchable_as_base() -> None:
 @pytest.mark.unit
 def test_message_types_pure_stdlib() -> None:
     """core.message_types 导入不触发 datasources / platform (分层修复验证)。"""
-    # 清掉可能已加载的相关模块, 模拟干净环境
+    # 清掉可能已加载的相关模块, 模拟干净环境 (保存快照, 测试后恢复, 避免污染其它测试)
+    removed: dict[str, object] = {}
     for mod in list(sys.modules):
         if mod.startswith(("silo.datasources", "silo.platform")):
-            del sys.modules[mod]
-    import silo.core.message_types as mt
+            removed[mod] = sys.modules.pop(mod)
+    try:
+        import silo.core.message_types as mt
 
-    assert hasattr(mt, "RawMessage")
-    assert hasattr(mt, "MessageType")
-    assert hasattr(mt, "ChatWindow")
-    assert hasattr(mt, "Contact")
-    # 导入本模块不应触发 datasources / platform
-    # (core.message_types 只用 stdlib dataclass/enum)
+        assert hasattr(mt, "RawMessage")
+        assert hasattr(mt, "MessageType")
+        assert hasattr(mt, "ChatWindow")
+        assert hasattr(mt, "Contact")
+        # 导入本模块不应触发 datasources / platform
+        # (core.message_types 只用 stdlib dataclass/enum)
+    finally:
+        # 恢复被删除的模块, 避免后续测试拿到的模块引用与新实例不一致
+        sys.modules.update(removed)
 
 
 @pytest.mark.unit

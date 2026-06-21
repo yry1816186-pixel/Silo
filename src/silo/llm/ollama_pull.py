@@ -80,8 +80,12 @@ def pull_model(
             return _consume_pull_stream(resp, model_name, on_progress)
     except urllib.error.HTTPError as e:
         body = ""
-        with contextlib.suppress(Exception):
-            body = e.read().decode("utf-8", errors="replace")[:200]
+        try:
+            with contextlib.suppress(Exception):
+                body = e.read().decode("utf-8", errors="replace")[:200]
+        finally:
+            with contextlib.suppress(Exception):
+                e.close()
         log.warning("下载模型 %s 失败 (HTTPError %d): %s", model_name, e.code, body)
         return False
     except Exception as e:

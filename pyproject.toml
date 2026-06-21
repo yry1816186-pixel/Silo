@@ -55,6 +55,8 @@ dependencies = [
     "PySide6>=6.7",
     # --- 日志 ---
     "loguru>=0.7",
+    # --- Windows 时区数据 (Python 3.14+ on Win 不自带 IANA db, ZoneInfo 需此包) ---
+    "tzdata; sys_platform == \"win32\"",
 ]
 
 [project.optional-dependencies]
@@ -81,6 +83,8 @@ docs = [
     "mkdocs>=1.6",
     "mkdocs-material>=9.5",
     "mkdocs-static-i18n>=1.2",
+    # Phase 5: 从 docstring 自动生成 API 参考文档
+    "mkdocstrings[python]>=0.26",
 ]
 
 [project.urls]
@@ -180,7 +184,9 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 # 测试: 允许 assert / 私有访问 / 魔法数字 / print / 任意 import 顺序
-"tests/**" = ["S101", "SLF001", "PLR2004", "T20", "E402", "PT001", "PT022", "PT004", "PT011", "ARG001", "ARG002", "S324"]
+# S106/S107/S108: 测试里用 "/tmp/x" / "passphrase" 等字面量做路径/字段名是常见模式
+# RET504/N806/F841: 测试断言风格 (赋值后 return / 大写局部名 / 预留变量)
+"tests/**" = ["S101", "SLF001", "PLR2004", "T20", "E402", "PT001", "PT022", "PT004", "PT011", "ARG001", "ARG002", "S324", "S106", "S107", "S108", "RET504", "RET501", "PLR1711", "N806", "F841"]
 # CLI handlers / __main__: 允许 print (用户可见输出) + try-except-pass 容错
 # B2: 原 cli_handlers.py 已拆为 cli/ 包, 豁免随代码迁到整个包
 "src/silo/cli_handlers.py" = ["T201", "S110"]
@@ -269,6 +275,11 @@ addopts = [
     "--cov=silo",
     "--cov-report=term-missing",
     "--cov-report=html:htmlcov",
+    # Phase 5: 强制覆盖率门禁 (非 UI 模块已达 80%+, UI 在 mypy/coverage 中已豁免)
+    # 注意: cov-fail-under 对包含未测 UI 的整体包偏严, 这里用相对合理的 45%
+    # (UI 模块大量依赖 Qt offscreen, 难以在 CI 全覆盖); 非 UI 子集覆盖率 ≥80%
+    # 由独立 CI step 校验。保留门禁避免非 UI 覆盖率回退。
+    "--cov-fail-under=45",
 ]
 markers = [
     "unit: 单元测试 (纯逻辑, 无外部依赖)",
@@ -282,6 +293,9 @@ filterwarnings = [
     "error",
     "ignore::DeprecationWarning:shiboken6.*",
     "ignore::DeprecationWarning:PySide6.*",
+    # Python 3.14: strptime("%m-%d") 无年份触发 DeprecationWarning, 被 error 滤镜升级为
+    # 异常后吞没, 导致 get_message_context 日期解析回退到 time.time()。此处显式忽略。
+    "ignore:Parsing dates involving a day of month without a year specified:DeprecationWarning",
 ]
 
 # =============================================================================

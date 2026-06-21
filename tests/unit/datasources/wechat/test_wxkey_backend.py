@@ -172,7 +172,19 @@ def test_extract_key_init_failure_calls_cleanup(tmp_path: Path) -> None:
 @pytest.mark.unit
 @pytest.mark.skipif(sys.platform != "win32", reason="wx_key.dll 仅 Windows")
 def test_extract_key_timeout_returns_none_and_cleans(tmp_path: Path) -> None:
-    """轮询超时: 返回 None, CleanupHook 必调。"""
+    """轮询超时: 返回 None, CleanupHook 必调。
+
+    用 mock time.time 返回可控序列, 与墙钟解耦, 避免满负载下 flaky。
+    序列设计 (timeout=0.5, deadline=0.5):
+      1) deadline = time.time() + 0.5  -> 0.0
+      2) poll_start = time.time()      -> 0.0
+      3) while time.time() < deadline  -> 0.0 (True, 进入 iter1)
+      4) now = time.time()             -> 0.0
+      5) while time.time() < deadline  -> 0.0 (True, 进入 iter2)
+      6) now = time.time()             -> 0.0
+      7) while time.time() < deadline  -> 0.6 (False, 退出循环)
+    iter1/iter2 各调一次 PollKeyData, 满足 call_count >= 2。
+    """
     backends = tmp_path / "backends"
     backends.mkdir()
     dll_path = backends / "wx_key.dll"
@@ -181,12 +193,20 @@ def test_extract_key_timeout_returns_none_and_cleans(tmp_path: Path) -> None:
     # PollKeyData 永远返回 False (模拟微信没触发 db 读取)
     mock_dll = _make_mock_dll(init_ok=True, key_hex=None)
 
+    # 可控时间序列: 前 6 次 0.0 (循环跑 2 轮), 第 7 次 0.6 (>= deadline 退出)
+    # 兜底 0.6 防止源码额外调用导致 StopIteration
+    time_values = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6]
+
+    def _fake_time() -> float:
+        return time_values.pop(0) if time_values else 0.6
+
     with (
         patch.object(wk, "find_wxkey", return_value=dll_path),
         patch.object(wk, "_load_dll", return_value=mock_dll),
         patch("silo.datasources.wechat.key_extractor.find_weixin_pid", return_value=12345),
         patch.object(wk.ctypes, "create_string_buffer", _FakeBuffer),
         patch.object(wk.time, "sleep", lambda _: None),  # 加速测试
+        patch.object(wk.time, "time", side_effect=_fake_time),  # 与墙钟解耦
     ):
         result = wk.extract_key_with_wxkey(timeout=0.5)
 
