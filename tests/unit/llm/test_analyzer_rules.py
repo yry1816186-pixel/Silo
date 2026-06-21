@@ -23,26 +23,56 @@ from silo.llm.analyzer_rules import (
 @pytest.mark.parametrize(
     ("text", "is_group", "expected"),
     [
-        # 动作词 + 截止时间 → 是
+        # === 经典: 动作词 + 截止时间 → 是 ===
         ("明天上午把报告发我", False, True),
         ("周五前提交报名表", False, True),
         ("请今晚8点开会", False, True),
-        # 否定词 → 不是
+        ("周五前交作业", False, True),
+        # === v3 新增: 私聊动作词无截止也该是待办 (之前漏判) ===
+        ("记得打卡", False, True),
+        ("别忘了带钥匙", False, True),
+        ("帮忙转发一下", False, True),
+        ("把文件整理一下", False, True),
+        ("请确认一下", False, True),
+        ("你帮我看下这个文档", False, True),
+        # === v3 新增: 紧急催促词 + 动作 ===
+        ("能不能快点交", False, True),
+        ("赶紧回复", False, True),
+        ("尽快发我", False, True),
+        ("领导催你赶紧回复", False, True),
+        # === v3 新增: @所有人 = @我 ===
+        ("@所有人 明天9点开会", True, True),
+        ("@全体成员 周五前提交报名表", True, True),
+        # === v3 新增: @我 + 看一下 (强定向) ===
+        ("@我 看一下这个", True, True),
+        ("@我 把合同发给我", True, True),
+        # === 否定词 → 不是 ===
         ("不用提交了", False, False),
         ("已完成", False, False),
         ("好的收到", False, False),
-        # 否定词的例外 (别忘了) → 仍是
+        ("已读", False, False),
+        # === 否定词的例外 (别忘了) → 仍是 ===
         ("别忘了明天交房租", False, True),
-        # 群聊无 @ + 动作词无截止 → 保守不算
+        # === 反问/商量语气 → 不是 (防止误报) ===
+        ("你能帮我问一下吗", False, False),
+        ("你能帮我一下吗", False, False),
+        ("可以帮我个忙吗", False, False),
+        # === 噪声/闲聊 → 不是 ===
         ("大家记得看看", True, False),
-        # 群聊有 @ + 强定向 → 是
-        ("@我 把合同发给我", True, True),
-        # 太长 → 不是
-        ("x" * 200, False, False),
-        # 空字符串
-        ("", False, False),
-        # 纯闲聊
+        ("大家周末愉快", True, False),
         ("今天天气真好", False, False),
+        ("撤回了一条消息", False, False),
+        ("分享一篇文章给你看", False, False),
+        ("朋友圈点赞", False, False),
+        ("9.9元喝双杯", False, False),
+        ("我想借500块", False, False),
+        ("下周考抽代", False, False),
+        # === 群聊 @别人 → 不是 ===
+        ("@张三 你看了吗", True, False),
+        # === 边界 ===
+        ("x" * 200, False, False),
+        ("", False, False),
+        ("[微笑]", False, False),
     ],
 )
 def test_looks_like_rule_todo(text: str, is_group: bool, expected: bool) -> None:
