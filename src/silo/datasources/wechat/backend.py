@@ -202,6 +202,93 @@ class WeChatDataSource(AbstractDataSource):
             details=details,
         )
 
+    # ---- 详细健康检查 (供重连向导用) ----
+
+    def health_check_detailed(self) -> dict[str, Any]:
+        """返回详细健康状态 (供重连向导 UI 用)。
+
+        与 :meth:`health_check` 不同, 本方法:
+        - 返回结构化字典, 含每一项检查的布尔结果与问题/建议列表
+        - 不抛异常, 任何子检查失败都记入 ``issues``
+        - 适合 UI 直接渲染 (✓/✗ 列表 + 修复建议)
+
+        Returns:
+            ::
+
+                {
+                    "healthy": bool,
+                    "wechat_running": bool,
+                    "db_accessible": bool,
+                    "key_valid": bool,
+                    "issues": list[str],         # ["wechat_not_running", ...]
+                    "fix_suggestions": list[str] # ["启动微信", ...]
+                }
+        """
+        issues: list[str] = []
+        suggestions: list[str] = []
+
+        # 1. 微信运行状态
+        wechat_running = False
+        try:
+            wechat_running = bool(self._is_target_running())
+        except Exception:
+            log.debug("微信运行检测失败", exc_info=True)
+        if not wechat_running:
+            issues.append("wechat_not_running")
+            suggestions.append("启动微信")
+
+        # 2. db 可访问性 (目录存在 + 至少有一个 .db 文件)
+        db_accessible = False
+        try:
+            if self.db_dir and Path(self.db_dir).is_dir():
+                db_files = list(Path(self.db_dir).rglob("*.db"))
+                db_accessible = len(db_files) > 0
+        except Exception:
+            log.debug("db 目录访问检查失败", exc_info=True)
+        if not db_accessible:
+            issues.append("db_locked")
+            suggestions.append("关闭其他占用 db 的进程")
+
+        # 3. 密钥有效性 (passphrase 非空 + 能验证至少一个 db)
+        key_valid = False
+        try:
+            if self.passphrase_hex:
+                from silo.datasources.wechat.key_provider import (
+                    parse_passphrase,
+                    verify_passphrase_against_dbs,
+                )
+
+                key = parse_passphrase(self.passphrase_hex)
+                if db_accessible:
+                    result, _keys = verify_passphrase_against_dbs(key, self.db_dir)
+                    key_valid = result.verified > 0
+                else:
+                    # 无 db 可验证时, 仅检查格式合法
+                    key_valid = len(key) == 32
+        except Exception:
+            log.debug("密钥验证失败", exc_info=True)
+        if not key_valid:
+            issues.append("key_invalid")
+            suggestions.append("重新运行 silo setup")
+
+        # 去重保序 (避免重复建议)
+        seen: set[str] = set()
+        unique_suggestions: list[str] = []
+        for s in suggestions:
+            if s not in seen:
+                seen.add(s)
+                unique_suggestions.append(s)
+
+        healthy = wechat_running and db_accessible and key_valid
+        return {
+            "healthy": healthy,
+            "wechat_running": wechat_running,
+            "db_accessible": db_accessible,
+            "key_valid": key_valid,
+            "issues": issues,
+            "fix_suggestions": unique_suggestions,
+        }
+
     # ---- 增量读取 ----
 
     def _fetch_incremental_impl(

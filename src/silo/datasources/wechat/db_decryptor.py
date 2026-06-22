@@ -45,6 +45,7 @@ import hmac as hmac_mod
 import logging
 import sqlite3
 import struct
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -230,7 +231,10 @@ def decrypt_db(
     # (某些边缘情况: db 加密前本身损坏 / sqlite 版本差异, 会导致 integrity_check
     #  报错, 但解密输出本身是正确的, 不应误判为 key 错误。)
     try:
-        with sqlite3.connect(str(out_path)) as conn:
+        # 注意: sqlite3.Connection 的 __exit__ 只结束事务 (commit/rollback),
+        # 不关闭连接 —— 裸 `with sqlite3.connect()` 会泄漏连接直到 GC。
+        # 用 contextlib.closing 包裹确保 conn.close() 必被调用。
+        with closing(sqlite3.connect(str(out_path))) as conn:
             row = conn.execute("PRAGMA integrity_check;").fetchone()
             if row and row[0] == "ok":
                 log.info(

@@ -218,6 +218,10 @@ def scan_process_memory(pid: int, verify_fn: Callable[[bytes], bool]) -> bytes |
                                     candidates_tried,
                                     scanned_mb,
                                 )
+                                # P1-3 (密钥卫生): 擦除 chunk buffer (含 key 的 ctypes
+                                # 可变内存)。candidate / data 是 bytes (不可变), Python
+                                # 无法可靠擦除; 唯一可清零的是 ctypes buf, 聚焦此处。
+                                ctypes.memset(buf, 0, read_size)
                                 return candidate
 
                     # 进度日志 (每 256MB)

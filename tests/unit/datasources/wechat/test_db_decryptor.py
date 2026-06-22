@@ -32,6 +32,7 @@ import hmac as hmac_mod
 import os
 import sqlite3
 import struct
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -112,14 +113,14 @@ def _encrypt_db(plain_db_bytes: bytes, passphrase_hex: str) -> bytes:
 
 def _make_plain_db(path: Path, *, rows: int = 50) -> None:
     """创建一个合法的 SQLite db (默认 page_size=4096)。"""
-    with sqlite3.connect(str(path)) as conn:
+    with closing(sqlite3.connect(str(path))) as conn:
         conn.execute("CREATE TABLE msg (id INTEGER PRIMARY KEY, text TEXT)")
         conn.executemany(
             "INSERT INTO msg (text) VALUES (?)",
             [(f"hello {i}",) for i in range(rows)],
         )
         conn.commit()
-    with sqlite3.connect(str(path)) as conn:
+    with closing(sqlite3.connect(str(path))) as conn:
         assert conn.execute("PRAGMA integrity_check;").fetchone()[0] == "ok"
 
 
@@ -201,7 +202,7 @@ def test_round_trip_multi_page_usable_byte_equal(tmp_path: Path) -> None:
     导致 usable 区被位移/破坏。
     """
     plain = tmp_path / "big.db"
-    with sqlite3.connect(str(plain)) as conn:
+    with closing(sqlite3.connect(str(plain))) as conn:
         conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, blob TEXT)")
         conn.executemany("INSERT INTO t (blob) VALUES (?)", [("x" * 2000,)] * 50)
         conn.commit()

@@ -55,6 +55,12 @@ WXKEY_PINNED_VERSION = "v2.1.8"
 # asset 命名规则: wx_key-windows-vX.Y.Z.zip
 WXKEY_ASSET_TEMPLATE = "wx_key-windows-{version}.zip"
 
+# SHA256 校验指纹 (fail-closed 供应链保护, 与 binary_manager.PINNED_SHA256 同策略)。
+# 优先级: 此常量 > SILO_WXKEY_SHA256 环境变量 > release manifest (wx_key-sha256.json)。
+# 三者皆无 → 拒绝下载/加载 (除非 SILO_SKIP_WXKEY_SHA256=1, 仅限开发)。
+# 发布时维护者在此填入 v2.1.8 的实际指纹 (防止 mirror 投毒/MITM 注入恶意 DLL)。
+WXKEY_PINNED_SHA256: str = ""
+
 # 轮询参数
 _POLL_INTERVAL = 0.1  # 100ms (文档建议)
 _POLL_TIMEOUT = 60.0  # 60s 覆盖用户登录 + 触发 db 读取
@@ -135,6 +141,95 @@ def _build_download_urls(version: str) -> list[str]:
         f"https://mirrors.aliyun.com/github-release/{WXKEY_REPO}/{version}/{asset}",
         f"https://mirrors.ustc.edu.cn/github-release/{WXKEY_REPO}/{version}/{asset}",
     ]
+
+
+# ---------------------------------------------------------------------------
+# DLL 完整性校验 (fail-closed 供应链保护)
+# ---------------------------------------------------------------------------
+
+
+def _fetch_wxkey_remote_sha(version: str) -> str:
+    """从 release 附带的 ``wx_key-sha256.json`` manifest 动态拉取指纹。
+
+    manifest 约定 (与 binary_manager 的 silo-backend-sha256.json 同风格)::
+
+        {"windows-x86_64": "<hex>"}  # 或 {"sha256": "<hex>"}
+
+    Returns:
+        SHA256 hex (小写); 拉不到返回 ""。
+    """
+    import json
+
+    manifest_name = "wx_key-sha256.json"
+    for url in _build_download_urls(version):
+        manifest_url = url.rsplit("/", 1)[0] + "/" + manifest_name
+        try:
+            req = urllib.request.Request(manifest_url, headers={"User-Agent": "silo"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except (OSError, json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        sha = data.get("windows-x86_64") or data.get("sha256") or ""
+        if isinstance(sha, str) and sha:
+            return sha.lower()
+    return ""
+
+
+def _expected_wxkey_sha(version: str) -> str:
+    """获取期望的 SHA256 (三层优先级, 全部缺失返回 "")。
+
+    1. 模块常量 ``WXKEY_PINNED_SHA256`` (发布时维护者填入)
+    2. 环境变量 ``SILO_WXKEY_SHA256`` (CI/测试/已知指纹的高级用户)
+    3. release manifest ``wx_key-sha256.json`` (随 release 发布)
+    """
+    if WXKEY_PINNED_SHA256:
+        return WXKEY_PINNED_SHA256.lower()
+    env_sha = os.environ.get("SILO_WXKEY_SHA256", "").strip().lower()
+    if env_sha:
+        return env_sha
+    return _fetch_wxkey_remote_sha(version)
+
+
+def verify_wxkey_sha256(dll_path: Path, *, version: str = WXKEY_PINNED_VERSION) -> bool:
+    """校验 wx_key.dll 的 SHA256 (fail-closed)。
+
+    Args:
+        dll_path: DLL 文件路径。
+        version: 期望版本 (用于拉取对应 manifest)。
+
+    Returns:
+        ``True`` = 校验通过, 或 ``SILO_SKIP_WXKEY_SHA256=1`` 显式绕过 (仅开发)。
+        ``False`` = 指纹不可得 (fail-closed 拒绝) 或不匹配 (疑遭篡改)。
+    """
+    if os.environ.get("SILO_SKIP_WXKEY_SHA256") == "1":
+        log.warning("已绕过 wx_key.dll SHA256 校验 (SILO_SKIP_WXKEY_SHA256=1), 仅限开发!")
+        return True
+
+    expected = _expected_wxkey_sha(version)
+    if not expected:
+        log.error(
+            "安全策略拒绝加载 wx_key.dll: SHA256 指纹不可得 "
+            "(WXKEY_PINNED_SHA256 / SILO_WXKEY_SHA256 / release manifest 均缺失)。"
+            "fail-closed 供应链保护: 维护者需填入指纹, 或用户设置 "
+            "SILO_WXKEY_SHA256=<hex>, 或开发环境用 SILO_SKIP_WXKEY_SHA256=1。"
+        )
+        return False
+
+    from silo.datasources.wechat.binary_manager import sha256_file
+
+    actual = sha256_file(dll_path).lower()
+    if actual != expected:
+        log.error(
+            "wx_key.dll SHA256 校验失败: 期望 %s, 实际 %s。"
+            "可能下载损坏或被篡改, 拒绝加载。",
+            expected,
+            actual,
+        )
+        return False
+    log.info("wx_key.dll SHA256 校验通过")
+    return True
 
 
 def download_wxkey(
@@ -231,6 +326,13 @@ def download_wxkey(
 
     if dll_path is None or not dll_path.exists():
         _log("✗ 未能提取 wx_key.dll")
+        return None
+
+    # SHA256 fail-closed 校验 (防 mirror 投毒 / MITM 注入恶意 DLL)
+    if not verify_wxkey_sha256(dll_path, version=version):
+        _log("✗ wx_key.dll 完整性校验失败, 已删除 (供应链保护)")
+        with contextlib.suppress(OSError):
+            dll_path.unlink(missing_ok=True)
         return None
 
     _log(f"✓ wx_key.dll 安装完成: {dll_path}")
@@ -334,6 +436,11 @@ def extract_key_with_wxkey(
 
     _log(f"🔑 加载 wx_key.dll, 注入 Weixin.exe (pid={pid})...")
 
+    # 加载前 fail-closed 校验 (防下载后被替换 / 用户手动放置的投毒 DLL)
+    if not verify_wxkey_sha256(dll_path):
+        _log("✗ wx_key.dll 完整性校验失败, 拒绝加载 (供应链保护)")
+        return None
+
     try:
         dll = _load_dll(dll_path)
     except OSError as e:
@@ -371,8 +478,10 @@ def extract_key_with_wxkey(
     deadline = time.time() + timeout
     poll_start = time.time()
     last_hint = poll_start
+    # P1-3 (密钥卫生): key_buf 提前创建到 try 外, 确保 finally 能可靠擦除它。
+    # 该 ctypes buffer 是 master key 的唯一直接载体 (可变内存, 可 memset 清零)。
+    key_buf = ctypes.create_string_buffer(_KEY_BUF_SIZE)
     try:
-        key_buf = ctypes.create_string_buffer(_KEY_BUF_SIZE)
         while time.time() < deadline:
             # 先排空日志
             _drain_status(dll, _log)
@@ -397,6 +506,11 @@ def extract_key_with_wxkey(
 
             time.sleep(_POLL_INTERVAL)
     finally:
+        # P1-3 (密钥卫生): 擦除含 master key 的 ctypes buffer, 防止密钥内存残留。
+        # (Python bytes/str 不可变, raw/key_hex 无法可靠擦除 — 这是 interpreter 限制;
+        #  唯一可可靠清零的是 ctypes 可变 buffer, 故聚焦此处。)
+        with contextlib.suppress(Exception):
+            ctypes.memset(key_buf, 0, _KEY_BUF_SIZE)
         # ★ 关键: CleanupHook 必调, 否则微信进程残留 shellcode 会崩溃
         with contextlib.suppress(Exception):
             dll.CleanupHook()
@@ -410,10 +524,12 @@ def extract_key_with_wxkey(
 
 
 __all__ = [
+    "WXKEY_PINNED_SHA256",
     "WXKEY_PINNED_VERSION",
     "WXKEY_REPO",
     "download_wxkey",
     "extract_key_with_wxkey",
     "find_wxkey",
     "is_wxkey_available",
+    "verify_wxkey_sha256",
 ]
