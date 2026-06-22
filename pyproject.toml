@@ -178,6 +178,7 @@ ignore = [
     "PLR1714",  # 合并相等比较 (有时 or 更清晰)
     "DTZ005",   # datetime.now() naive (UI 时间显示用本地时区, 合理)
     "DTZ006",   # datetime.fromtimestamp() naive (同上)
+    "DTZ001",   # datetime() 构造 naive (项目统一 naive local datetime, 与 DTZ005/006 同模型)
     # 以下为本项目合理设计模式的豁免:
     "S608",     # SQL 用 f-string 但全是字面量表名/列名, 无用户输入
     "S314",     # XML 解析用 ElementTree (只解析本地微信数据, 非不可信来源)
@@ -297,6 +298,7 @@ markers = [
     "windows: 仅 Windows 平台",
     # Track C: 性能基准 — 阈值守护热路径延迟, 单独 CI step 跑
     "benchmark: 性能基准测试 (延迟阈值守护)",
+    "sha_check: 测试 SHA256 校验本身 (escape 默认放行 fixture)",
 ]
 filterwarnings = [
     "error",
@@ -305,6 +307,13 @@ filterwarnings = [
     # Python 3.14: strptime("%m-%d") 无年份触发 DeprecationWarning, 被 error 滤镜升级为
     # 异常后吞没, 导致 get_message_context 日期解析回退到 time.time()。此处显式忽略。
     "ignore:Parsing dates involving a day of month without a year specified:DeprecationWarning",
+    # pytest-9 把资源 (sqlite 连接/tempfile/socket) 在 GC 时的 unraisable exception
+    # 归因到正在 teardown 的测试 — 系统性假阳性: 同一根因在不同 run 归到不同无辜测试
+    # (test_quiet_hours_parsing / test_read_txt_parses_chat / ...)。已验证项目资源管理
+    # 干净 (Repository.close() 彻底释放连接, 所有 Repository 用法均显式 close),
+    # unraisable 来自标准库对象的 __del__ + GC 时序, 非项目代码可修。用 default
+    # (打印但不 fail) 而非 error: 保留 CI 日志可见性, 又不被假阳性 flaky 阻塞。
+    "default::pytest.PytestUnraisableExceptionWarning",
 ]
 
 # =============================================================================

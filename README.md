@@ -1,3 +1,5 @@
+[简体中文](README.md) · [English](README_EN.md)
+
 <div align="center">
 
 # 思路 Silo
