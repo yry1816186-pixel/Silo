@@ -66,6 +66,7 @@ class EventType(StrEnum):
     APP_STARTED = "app.started"
     APP_QUIT = "app.quit"
     CONFIG_CHANGED = "config.changed"
+    CONFIG_RECOVERED = "config.recovered"  # 配置文件损坏后自愈重建
 
 
 class EventBus:

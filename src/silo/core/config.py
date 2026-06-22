@@ -384,6 +384,106 @@ def _dump_toml(data: dict[str, Any], path: Path) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+# ---------------------------------------------------------------------------
+# 密钥隔离 (R5: master key / api_key 移出 config.toml 明文)
+# ---------------------------------------------------------------------------
+# 写盘时把敏感明文替换为 sentinel, 真值转存 OS 密钥链; 读盘时反向解析。
+# 任何 keyring 失败都回退到明文 (=旧行为), 绝不丢数据。
+# 详见 silo.platform.secret_store。
+
+# 占位标记 URI (非凭证): 表示真值已转存 OS 密钥链, toml 里只留此标记。
+# 命名刻意避开 password/secret/token/key, 以免被 S105 误判为硬编码密码。
+_REDACT_SCHEME = "silo-redacted://"
+_REDACT_MARKER_WECHAT = "silo-redacted://wechat"
+_REDACT_MARKER_LLM = "silo-redacted://llm"
+
+
+def _redact_secrets_to_keyring(data: dict[str, Any]) -> dict[str, Any]:
+    """写盘前: 把敏感明文 (passphrase_hex / api_key) 转存 OS 密钥链, data 内替换为 sentinel。
+
+    - keyring 不可用 → 原样返回 (保留明文, 回退到旧行为)。
+    - 已是 sentinel (二次保存) → 跳过, 不重复写。
+    - store 返回 False → 保留明文 (降级, 不丢数据)。
+    """
+    try:
+        from silo.platform import secret_store
+    except Exception:  # pragma: no cover - platform 子系统缺失属环境异常
+        log.debug("secret_store 不可导入, 密钥保留明文", exc_info=True)
+        return data
+    if not secret_store.is_available():
+        return data
+
+    # 微信 master key: 按 db_dir 哈希独立存储 (支持多账号)
+    for ds in data.get("datasources") or []:
+        if not isinstance(ds, dict) or ds.get("backend") != "wechat":
+            continue
+        passphrase = ds.get("passphrase_hex")
+        if not isinstance(passphrase, str) or not passphrase:
+            continue
+        if passphrase.startswith(_REDACT_SCHEME):
+            continue  # 已是引用, 不重复存
+        db_dir = ds.get("db_dir")
+        if not isinstance(db_dir, str):
+            db_dir = ""
+        if secret_store.store_wechat_passphrase(db_dir, passphrase):
+            ds["passphrase_hex"] = _REDACT_MARKER_WECHAT
+
+    # LLM api_key: 按 provider 存储
+    llm = data.get("llm")
+    if isinstance(llm, dict):
+        api_key = llm.get("api_key")
+        if (
+            isinstance(api_key, str)
+            and api_key
+            and not api_key.startswith(_REDACT_SCHEME)
+        ):
+            provider = llm.get("provider")
+            if not isinstance(provider, str):
+                provider = ""
+            if secret_store.store_llm_api_key(provider, api_key):
+                llm["api_key"] = _REDACT_MARKER_LLM
+
+    return data
+
+
+def _resolve_secrets_from_keyring(merged: dict[str, Any]) -> dict[str, Any]:
+    """读盘后: 把 sentinel 解析回真实密钥 (从 OS 密钥链读)。
+
+    - keyring 不可用 → 原样返回。
+    - sentinel 且 keyring 取回成功 → 填回真值。
+    - sentinel 但 keyring 取不到 (换机器/密钥链清空) → 清空, 触发健康检查提示重新配置
+      (比残留 sentinel 当密钥用更友好、报错更准确)。
+    - 明文 (老配置未迁移) → 原样用, 下次 save 自动迁移到 keyring。
+    """
+    try:
+        from silo.platform import secret_store
+    except Exception:  # pragma: no cover
+        log.debug("secret_store 不可导入, 密钥按原样返回", exc_info=True)
+        return merged
+    if not secret_store.is_available():
+        return merged
+
+    for ds in merged.get("datasources") or []:
+        if not isinstance(ds, dict) or ds.get("backend") != "wechat":
+            continue
+        if ds.get("passphrase_hex") == _REDACT_MARKER_WECHAT:
+            db_dir = ds.get("db_dir")
+            if not isinstance(db_dir, str):
+                db_dir = ""
+            real = secret_store.load_wechat_passphrase(db_dir)
+            ds["passphrase_hex"] = real or ""
+
+    llm = merged.get("llm")
+    if isinstance(llm, dict) and llm.get("api_key") == _REDACT_MARKER_LLM:
+        provider = llm.get("provider")
+        if not isinstance(provider, str):
+            provider = ""
+        real = secret_store.load_llm_api_key(provider)
+        llm["api_key"] = real or ""
+
+    return merged
+
+
 def load_settings(
     path: Path | None = None,
     *,
@@ -407,6 +507,8 @@ def load_settings(
 
     # 合并: 文件 < overrides
     merged = _deep_merge(file_data, overrides or {})
+    # R5: sentinel → 真实密钥 (从 OS 密钥链解析); 明文配置原样透传
+    merged = _resolve_secrets_from_keyring(merged)
 
     # 环境变量由 pydantic-settings 自动处理
     return SiloSettings(**merged)
@@ -424,6 +526,8 @@ def save_settings(settings: SiloSettings, path: Path | None = None) -> None:
 
         path = config_path()
     data = settings.model_dump(mode="json")
+    # R5: 敏感明文 → OS 密钥链, toml 只留 sentinel (隐私优先承诺)
+    data = _redact_secrets_to_keyring(data)
     _dump_toml(data, path)
 
 

@@ -986,8 +986,8 @@ class Repository:
                 ).fetchall()
         result = {"dismiss": 0, "done": 0}
         for row in rows:
-            action = row["action"] if "action" in row.keys() else row[0]
-            total = row["total"] if "total" in row.keys() else row[1]
+            action = row["action"] if "action" in row else row[0]
+            total = row["total"] if "total" in row else row[1]
             if action in result:
                 result[action] = int(total or 0)
         return result

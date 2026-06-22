@@ -5,7 +5,7 @@
 
 >>> import silo
 >>> silo.__version__
-'1.0.0a0'
+'4.8.0'
 
 子包结构
 --------
@@ -39,11 +39,11 @@ def _resolve_version() -> str:
     硬编码 "3.0.0" 已陈旧)。
     """
     try:
-        from importlib.metadata import PackageNotFoundError, version
+        from importlib.metadata import version
 
         return version("silo-assistant")
-    except Exception:  # noqa: BLE001 - 未安装时 (源码直跑) 回退字面量
-        return "4.0.0"
+    except Exception:  # 未安装时 (源码直跑) 回退字面量
+        return "4.8.0"
 
 
 __version__ = _resolve_version()
