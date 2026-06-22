@@ -251,6 +251,14 @@ class Repository:
             c.execute(
                 "CREATE INDEX IF NOT EXISTS idx_todos_due ON todos(due_at) WHERE due_at IS NOT NULL"
             )
+            # v3 迁移: feedback_rules 新增 sender_id 列 (发送人画像维度)
+            fb_cols = {row[1] for row in c.execute("PRAGMA table_info(feedback_rules)").fetchall()}
+            if "sender_id" not in fb_cols:
+                c.execute("ALTER TABLE feedback_rules ADD COLUMN sender_id TEXT DEFAULT ''")
+            c.execute(
+                "CREATE INDEX IF NOT EXISTS idx_feedback_sender "
+                "ON feedback_rules(sender_id, source_wxid) WHERE sender_id != ''"
+            )
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -901,16 +909,31 @@ class Repository:
 
     # ---- feedback rules ----
 
-    def add_feedback(self, *, source_wxid: str, text_pattern: str, action: str) -> None:
-        """记录反馈 (忽略/完成)。相同模式 count++。"""
+    def add_feedback(
+        self,
+        *,
+        source_wxid: str,
+        text_pattern: str,
+        action: str,
+        sender_id: str = "",
+    ) -> None:
+        """记录反馈 (忽略/完成)。相同模式 count++。
+
+        Args:
+            source_wxid: 会话 wxid。
+            text_pattern: 归一化的文本模式。
+            action: "dismiss" 或 "done"。
+            sender_id: 发送人 id (v3 新增, 用于发送人画像)。空表示未提供。
+        """
         now = time.time()
         with self._tx() as c:
             c.execute(
-                "INSERT INTO feedback_rules(source_wxid,text_pattern,action,"
-                "count,created_at,updated_at) VALUES(?,?,?,?,?,?) "
+                "INSERT INTO feedback_rules(source_wxid,sender_id,text_pattern,action,"
+                "count,created_at,updated_at) VALUES(?,?,?,?,?,?,?) "
                 "ON CONFLICT(source_wxid,text_pattern,action) DO UPDATE SET "
-                "count=count+1, updated_at=excluded.updated_at",
-                (source_wxid, text_pattern, action, 1, now, now),
+                "count=count+1, updated_at=excluded.updated_at, "
+                "sender_id=excluded.sender_id",
+                (source_wxid, sender_id, text_pattern, action, 1, now, now),
             )
 
     def get_feedback_rules(self, source_wxid: str = "") -> list[FeedbackRule]:
@@ -930,6 +953,44 @@ class Repository:
         return {
             r.text_pattern for r in self.get_feedback_rules(source_wxid) if r.action == "dismiss"
         }
+
+    def get_sender_feedback_stats(
+        self, sender_id: str, source_wxid: str = ""
+    ) -> dict[str, int]:
+        """查询某发送人的反馈统计 (dismiss/done 计数)。
+
+        用于发送人画像 (trust_score 计算), 让 importance 层能对低可信
+        发送人的消息降权。
+
+        Args:
+            sender_id: 发送人 id。
+            source_wxid: 可选, 限定会话; 空则跨所有会话聚合。
+
+        Returns:
+            ``{"dismiss": int, "done": int}``。
+        """
+        if not sender_id:
+            return {"dismiss": 0, "done": 0}
+        with self._tx() as c:
+            if source_wxid:
+                rows = c.execute(
+                    "SELECT action, COALESCE(SUM(count), 0) AS total FROM feedback_rules "
+                    "WHERE sender_id=? AND source_wxid=? GROUP BY action",
+                    (sender_id, source_wxid),
+                ).fetchall()
+            else:
+                rows = c.execute(
+                    "SELECT action, COALESCE(SUM(count), 0) AS total FROM feedback_rules "
+                    "WHERE sender_id=? GROUP BY action",
+                    (sender_id,),
+                ).fetchall()
+        result = {"dismiss": 0, "done": 0}
+        for row in rows:
+            action = row["action"] if "action" in row.keys() else row[0]
+            total = row["total"] if "total" in row.keys() else row[1]
+            if action in result:
+                result[action] = int(total or 0)
+        return result
 
 
 __all__ = ["Repository"]
