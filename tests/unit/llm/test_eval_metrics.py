@@ -4,13 +4,11 @@ from __future__ import annotations
 import pytest
 
 from silo.llm.eval_metrics import (
-    AggregatedMetrics,
     EvalCaseResult,
     aggregate_metrics,
     check_regression,
     classify_case,
 )
-
 
 # ---------------------------------------------------------------------------
 # classify_case

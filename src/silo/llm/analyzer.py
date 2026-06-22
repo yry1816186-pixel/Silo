@@ -16,7 +16,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import threading
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
 from silo.core.config import LLMConfig
@@ -191,10 +193,14 @@ class Analyzer:
         self.language = language
         self._consecutive_failures = 0
         self._FAILURE_THRESHOLD = 3
+        # P1-4: 并发 LLM 调用时保护 _consecutive_failures 的读-改-写竞态。
+        self._failure_lock = threading.Lock()
 
     def is_llm_enabled(self) -> bool:
         """LLM 是否可用 (provider 配置且可达)。"""
-        if self._consecutive_failures >= self._FAILURE_THRESHOLD:
+        with self._failure_lock:
+            failures = self._consecutive_failures
+        if failures >= self._FAILURE_THRESHOLD:
             return False
         return self.provider.is_available()
 
@@ -470,6 +476,9 @@ class Analyzer:
     _BIG_CHAT_FILTERED_THRESHOLD = 50  # 过滤后消息数超过此值才单独一次调用
     _BATCH_MSG_BUDGET = 70  # 一个合并批次最多塞多少条过滤消息
     _BATCH_MAX_CHATS = 6  # 一个合并批次最多合并几个会话
+    # P1-4: 大群/批次 LLM 调用并发上限。本地 ollama 单机推理串行, 过高并发只增
+    # 内存不增速; 云端 API 可真并发。4 兼顾两者。
+    _LLM_MAX_CONCURRENCY = 4
 
     def _llm_extract_all(
         self,
@@ -525,45 +534,68 @@ class Analyzer:
             total_calls,
         )
 
-        done = 0
+        # P1-4: 大群单独调用 + 批次合并调用都是独立 LLM 请求 (I/O bound),
+        # 用线程池并发执行把 N 次串行调用 (N×单次延迟) 压到 ~单次延迟。
+        # 失败计数 (_consecutive_failures) 由 _failure_lock 保护; 熔断 (is_llm_enabled)
+        # 在每个单元内重新评估; CloudNotConfirmedError (配置错误) 向上传播终止整批。
+
+        def _big_unit(
+            win: ChatWindow, filtered: list[tuple[RawMessage, float]]
+        ) -> Callable[[], list[TodoCandidate]]:
+            def _run() -> list[TodoCandidate]:
+                if not self.is_llm_enabled():
+                    return self._rule_extract_todos(win, filtered, self_username=self_username)
+                return self._llm_extract_todos(win, filtered, self_username=self_username)
+
+            return _run
+
+        def _batch_unit(
+            batch: list[tuple[ChatWindow, list[tuple[RawMessage, float]]]],
+        ) -> Callable[[], list[TodoCandidate]]:
+            def _run() -> list[TodoCandidate]:
+                if not self.is_llm_enabled():
+                    return [
+                        todo
+                        for win, filtered in batch
+                        for todo in self._rule_extract_todos(win, filtered, self_username=self_username)
+                    ]
+                return self._llm_extract_todos_batch(batch, self_username=self_username)
+
+            return _run
+
+        units: list[Callable[[], list[TodoCandidate]]] = [
+            _big_unit(win, filtered) for win, filtered, _weight in big
+        ]
+        units.extend(_batch_unit(b) for b in batches)
+
         all_results: list[list[TodoCandidate]] = []
+        progress_lock = threading.Lock()
+        done_counter = 0
 
-        for win, filtered, _weight in big:
-            if not self.is_llm_enabled():
-                todos = self._rule_extract_todos(
-                    win,
-                    filtered,
-                    self_username=self_username,
-                )
-            else:
-                todos = self._llm_extract_todos(
-                    win,
-                    filtered,
-                    self_username=self_username,
-                )
-            all_results.append(todos)
-            done += 1
-            if progress:
-                self._safe_progress(progress, done, total_calls)
+        # 单元无需线程池开销, 也便于测试确定性
+        if total_calls <= 1:
+            for thunk in units:
+                todos = thunk()
+                all_results.append(todos)
+                with progress_lock:
+                    done_counter += 1
+                    cur_done = done_counter
+                if progress:
+                    self._safe_progress(progress, cur_done, total_calls)
+            return all_results
 
-        for batch in batches:
-            if not self.is_llm_enabled():
-                todos = [
-                    todo
-                    for win, filtered in batch
-                    for todo in self._rule_extract_todos(
-                        win,
-                        filtered,
-                        self_username=self_username,
-                    )
-                ]
-            else:
-                todos = self._llm_extract_todos_batch(batch, self_username=self_username)
-            all_results.append(todos)
-            done += 1
-            if progress:
-                self._safe_progress(progress, done, total_calls)
-
+        max_workers = min(self._LLM_MAX_CONCURRENCY, total_calls)
+        with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="silo-llm") as pool:
+            future_list = [pool.submit(thunk) for thunk in units]
+            for fut in as_completed(future_list):
+                # CloudNotConfirmedError 在此抛出 → 终止整批并向上传播 (保持原语义)。
+                todos = fut.result()
+                all_results.append(todos)
+                with progress_lock:
+                    done_counter += 1
+                    cur_done = done_counter
+                if progress:
+                    self._safe_progress(progress, cur_done, total_calls)
         return all_results
 
     @staticmethod
@@ -610,7 +642,8 @@ class Analyzer:
                 max_tokens=800,
                 timeout=self.llm_config.timeout_seconds,
             )
-            self._consecutive_failures = 0
+            with self._failure_lock:
+                self._consecutive_failures = 0
         except CloudNotConfirmedError:
             raise
         except Exception as e:
@@ -623,7 +656,8 @@ class Analyzer:
             )
             chats = "/".join(w.chat_display[:12] for w, _ in batch)
             log.warning("LLM 批量分析 [%s] 失败 (%s): %s", chats, type(classified).__name__, e)
-            self._consecutive_failures += 1
+            with self._failure_lock:
+                self._consecutive_failures += 1
             return [
                 todo
                 for win, filtered in batch
@@ -752,7 +786,8 @@ class Analyzer:
                 max_tokens=600,
                 timeout=self.llm_config.timeout_seconds,
             )
-            self._consecutive_failures = 0
+            with self._failure_lock:
+                self._consecutive_failures = 0
         except CloudNotConfirmedError:
             raise
         except Exception as e:
@@ -766,7 +801,8 @@ class Analyzer:
                 else classify_exception(e, provider=self.llm_config.provider.value)
             )
             log.warning("LLM 分析 %s 失败 (%s): %s", win.chat_display, type(classified).__name__, e)
-            self._consecutive_failures += 1
+            with self._failure_lock:
+                self._consecutive_failures += 1
             return self._rule_extract_todos(
                 win,
                 filtered,
@@ -847,7 +883,8 @@ class Analyzer:
 
     def reset_failure_counter(self) -> None:
         """重置连续失败计数 (健康恢复后调用)。"""
-        self._consecutive_failures = 0
+        with self._failure_lock:
+            self._consecutive_failures = 0
 
 
 # ---------------------------------------------------------------------------

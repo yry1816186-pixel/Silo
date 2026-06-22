@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from silo.agent.prompts import AGENT_SYSTEM_PROMPT_ZH, TOOLS_SCHEMA
+from silo.agent.prompts import TOOLS_SCHEMA, get_agent_system_prompt
 from silo.agent.tools import (
     ToolResult,
     get_message_context,
@@ -207,7 +207,7 @@ class AgentEngine:
                 log.debug("on_chunk 回调异常", exc_info=True)
 
         messages: list[MessageDict] = [
-            {"role": "system", "content": AGENT_SYSTEM_PROMPT_ZH},
+            {"role": "system", "content": get_agent_system_prompt(self.language)},
         ]
         if history:
             messages.extend(history)

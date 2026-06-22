@@ -141,10 +141,10 @@ def _matches_expected(todo: dict[str, Any], expected: dict[str, Any]) -> bool:
                 return False
         except (ValueError, TypeError):
             return False
-    if "due_hint_contains" in expected:
-        if expected["due_hint_contains"] not in str(todo.get("due_hint", "")):
-            return False
-    return True
+    return not (
+        "due_hint_contains" in expected
+        and expected["due_hint_contains"] not in str(todo.get("due_hint", ""))
+    )
 
 
 def _is_title_accurate(title: str, expected: dict[str, Any]) -> bool:
@@ -156,10 +156,7 @@ def _is_title_accurate(title: str, expected: dict[str, Any]) -> bool:
     if _COURTESY_IN_TITLE.match(title):
         return False
     core = expected.get("core_action", "")
-    if core:
-        if not re.search(core, title):
-            return False
-    return True
+    return not core or bool(re.search(core, title))
 
 
 def aggregate_metrics(cases: list[EvalCaseResult]) -> AggregatedMetrics:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -765,3 +767,110 @@ def test_parse_llm_due_at_returns_timestamp() -> None:
     assert Analyzer._parse_llm_due_at("") is None
     # 不可解析 → None
     assert Analyzer._parse_llm_due_at("有空的时候") is None
+
+
+# ---- P1-4: 并发 LLM 提取 (ThreadPoolExecutor) ----
+
+
+class _SlowMockProvider(LLMProviderBase):
+    """带可配延迟 + 线程安全计数的 mock provider。
+
+    多线程并发调 :meth:`chat` 时, ``calls`` 的 append 必须加锁 —— 否则 CPython
+    下 GIL 切换点偶发丢失记录, 让"调用不丢失"断言 flaky。
+    """
+
+    def __init__(self, *, delay: float = 0.0) -> None:
+        self._delay = delay
+        self._lock = threading.Lock()
+        self.calls: list[list[ChatMessage]] = []
+
+    @property
+    def name(self) -> str:
+        return "slow-mock"
+
+    @property
+    def is_local(self) -> bool:
+        return True
+
+    def is_available(self) -> bool:
+        return True
+
+    def chat(self, messages: list[ChatMessage], **kwargs: object) -> ChatResponse:
+        if self._delay > 0:
+            time.sleep(self._delay)
+        with self._lock:
+            self.calls.append(messages)
+        return ChatResponse(content='{"todos": []}', model="slow-mock")
+
+
+def _big_units(n: int) -> list[tuple[ChatWindow, list[tuple[RawMessage, float]], float]]:
+    """造 n 个 big 单元 (每个 1 条过滤消息); 配合 monkeypatch 阈值=1 触发独立调用。"""
+    return [
+        (
+            ChatWindow(
+                chat_id=f"c{i}",
+                chat_display=f"chat{i}",
+                is_group=False,
+                messages=[_make_msg(f"m{i}", 100, f"任务{i}", chat=f"c{i}")],
+            ),
+            [(_make_msg(f"m{i}", 100, f"任务{i}", chat=f"c{i}"), 50.0)],
+            50.0,
+        )
+        for i in range(n)
+    ]
+
+
+@pytest.mark.unit
+def test_llm_extract_all_runs_concurrently(monkeypatch, repo: Repository) -> None:
+    """★ P1-4: 多 big 单元并发, 总耗时 ~= 单次延迟 (而非 N×)。
+
+    3 单元 × 0.3s: 串行 ~0.9s, 并发 (max_workers=3) ~0.3s。断言 < 0.6s 证明并发生效。
+    """
+    provider = _SlowMockProvider(delay=0.3)
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    monkeypatch.setattr(Analyzer, "_BIG_CHAT_FILTERED_THRESHOLD", 1)
+
+    start = time.perf_counter()
+    results = analyzer._llm_extract_all(_big_units(3), None, self_username="")
+    elapsed = time.perf_counter() - start
+
+    assert len(results) == 3
+    assert len(provider.calls) == 3
+    assert elapsed < 0.6, f"并发未生效: elapsed={elapsed:.2f}s (3×0.3 串行=0.9, 预期<0.6)"
+
+
+@pytest.mark.unit
+def test_llm_extract_all_concurrent_no_call_lost(monkeypatch, repo: Repository) -> None:
+    """★ P1-4: 8 单元 (> 并发上限 4) 排队执行, lock 保护下调用全记录无丢失。"""
+    provider = _SlowMockProvider(delay=0.05)
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    monkeypatch.setattr(Analyzer, "_BIG_CHAT_FILTERED_THRESHOLD", 1)
+
+    results = analyzer._llm_extract_all(_big_units(8), None, self_username="")
+
+    assert len(results) == 8
+    assert len(provider.calls) == 8  # lock 保护: 无竞态丢失
+
+
+@pytest.mark.unit
+def test_concurrent_progress_reports_completion(monkeypatch, repo: Repository) -> None:
+    """★ P1-4: 并发下 progress(done, total) 的 done 单调递增且最终到 total。"""
+    provider = _SlowMockProvider(delay=0.05)
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA)
+    analyzer = Analyzer(cfg, provider=provider)
+    monkeypatch.setattr(Analyzer, "_BIG_CHAT_FILTERED_THRESHOLD", 1)
+
+    progress_calls: list[tuple[int, int]] = []
+
+    def progress(done: int, total: int) -> None:
+        progress_calls.append((done, total))
+
+    analyzer._llm_extract_all(_big_units(6), progress, self_username="")
+
+    assert len(progress_calls) == 6
+    assert progress_calls[-1] == (6, 6)
+    dones = [d for d, _ in progress_calls]
+    assert dones == sorted(dones)  # lock 下 done 单调递增
+    assert all(t == 6 for _, t in progress_calls)

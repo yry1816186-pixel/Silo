@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import urllib.request
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -168,6 +169,39 @@ class LLMProviderBase(abc.ABC):
             LLMError: 调用失败。
         """
 
+    def chat_stream(
+        self,
+        messages: list[ChatMessage],
+        *,
+        temperature: float = 0.2,
+        max_tokens: int = 600,
+        timeout: int = 120,
+    ) -> Iterator[str]:
+        """流式 chat (逐 chunk yield 文本增量)。
+
+        与 :meth:`chat` 不同, 不返回结构化 :class:`ChatResponse` (流式下 usage
+        在末尾 chunk, tool_calls 需聚合), 仅 yield 文本增量 —— 适合聊天 UI 逐字
+        渲染。Analyzer (后台批处理, 需完整 JSON 解析) 用 :meth:`chat`, 不用此方法。
+
+        默认实现退化为非流式: 调 :meth:`chat` 整段返回后一次性 ``yield``。
+        需要真流式 (逐 token, 减少首字延迟) 的子类 (如 :class:`LiteLLMProvider`)
+        override 此方法; :class:`NullProvider` override 抛 ``LLMNotConfiguredError``。
+
+        Yields:
+            文本增量 (拼接即完整响应)。
+
+        Raises:
+            LLMError: 调用失败。
+        """
+        resp = self.chat(
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+        )
+        if resp.content:
+            yield resp.content
+
 
 # ---------------------------------------------------------------------------
 # LiteLLM 适配实现
@@ -296,6 +330,172 @@ class LiteLLMProvider(LLMProviderBase):
             tools=tools,
             tool_choice=tool_choice,
         )
+
+    def chat_stream(
+        self,
+        messages: list[ChatMessage],
+        *,
+        temperature: float = 0.2,
+        max_tokens: int = 600,
+        timeout: int = 120,
+    ) -> Iterator[str]:
+        """流式 chat: 逐 chunk yield 文本增量 (真流式, 非整段)。
+
+        供聊天 UI 逐字渲染; Analyzer (需完整 JSON) 用 :meth:`chat`。
+        """
+        if self.config.is_cloud and not self.config.cloud_confirmed:
+            msg = "云端 LLM provider 未确认 (需用户明确同意数据出本机)"
+            raise CloudNotConfirmedError(msg)
+        if not self.is_available():
+            msg = f"LLM provider {self.config.provider.value} 不可用"
+            raise LLMNotConfiguredError(msg)
+
+        if self.config.provider == LLMProvider.OLLAMA:
+            yield from self._stream_ollama(
+                messages, temperature=temperature, max_tokens=max_tokens, timeout=timeout
+            )
+            return
+        if self.config.provider == LLMProvider.LMSTUDIO:
+            yield from self._stream_openai_compatible(
+                messages, temperature=temperature, max_tokens=max_tokens, timeout=timeout
+            )
+            return
+        yield from self._stream_litellm(
+            messages, temperature=temperature, max_tokens=max_tokens, timeout=timeout
+        )
+
+    def _stream_litellm(
+        self,
+        messages: list[ChatMessage],
+        *,
+        temperature: float,
+        max_tokens: int,
+        timeout: int,
+    ) -> Iterator[str]:
+        """云端 provider 通过 LiteLLM 流式请求 (stream=True)。"""
+        litellm_messages = [{"role": m.role, "content": m.content} for m in messages]
+        kwargs = self._build_kwargs()
+        stream_kwargs: JSONDict = dict(
+            messages=litellm_messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+            stream=True,
+            **kwargs,
+        )
+        try:
+            stream = _litellm_completion(**stream_kwargs)
+        except ImportError as e:
+            msg = "litellm 未安装"
+            raise LLMError(msg) from e
+        except Exception as e:
+            raise classify_exception(e, provider=self.config.provider.value) from e
+        try:
+            for chunk in stream:
+                choices = getattr(chunk, "choices", None)
+                if not choices:
+                    continue
+                delta = getattr(choices[0].delta, "content", None)
+                if delta:
+                    yield delta
+        except Exception as e:
+            raise classify_exception(e, provider=self.config.provider.value) from e
+
+    def _stream_ollama(
+        self,
+        messages: list[ChatMessage],
+        *,
+        temperature: float,
+        max_tokens: int,
+        timeout: int,
+    ) -> Iterator[str]:
+        """Ollama 原生流式 (NDJSON: 每行一个 ``{message:{content:...}}`` 增量)。"""
+        payload: JSONDict = {
+            "model": self.config.model,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "stream": True,
+            "options": {"temperature": temperature, "num_predict": max_tokens},
+        }
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.config.host.rstrip('/')}/api/chat",
+            data=body,
+            headers={"Content-Type": "application/json", "User-Agent": "silo-llm"},
+            method="POST",
+        )
+        try:
+            resp = urllib.request.urlopen(req, timeout=timeout)
+        except Exception as e:
+            raise classify_exception(e, provider=self.config.provider.value) from e
+        try:
+            for raw_line in resp:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                try:
+                    chunk = json.loads(line)
+                except ValueError:
+                    continue
+                message = chunk.get("message") if isinstance(chunk, dict) else None
+                delta = message.get("content") if isinstance(message, dict) else None
+                if isinstance(delta, str) and delta:
+                    yield delta
+                if isinstance(chunk, dict) and chunk.get("done"):
+                    break
+        except Exception as e:
+            raise classify_exception(e, provider=self.config.provider.value) from e
+        finally:
+            resp.close()
+
+    def _stream_openai_compatible(
+        self,
+        messages: list[ChatMessage],
+        *,
+        temperature: float,
+        max_tokens: int,
+        timeout: int,
+    ) -> Iterator[str]:
+        """LM Studio / OpenAI 兼容流式 (SSE: ``data: {choices:[{delta:{content:...}}]}``)。"""
+        base = (self.config.host or "http://localhost:1234/v1").rstrip("/")
+        payload: JSONDict = {
+            "model": self.config.model,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+        }
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base}/chat/completions",
+            data=body,
+            headers={"Content-Type": "application/json", "User-Agent": "silo-llm"},
+            method="POST",
+        )
+        try:
+            resp = urllib.request.urlopen(req, timeout=timeout)
+        except Exception as e:
+            raise classify_exception(e, provider=self.config.provider.value) from e
+        try:
+            for raw_line in resp:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[len("data:") :].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                except ValueError:
+                    continue
+                choices = chunk.get("choices") if isinstance(chunk, dict) else None
+                if choices:
+                    delta = (choices[0].get("delta") or {}).get("content")
+                    if isinstance(delta, str) and delta:
+                        yield delta
+        except Exception as e:
+            raise classify_exception(e, provider=self.config.provider.value) from e
+        finally:
+            resp.close()
 
     def _chat_litellm(
         self,
@@ -563,6 +763,12 @@ class NullProvider(LLMProviderBase):
         return False
 
     def chat(self, messages: list[ChatMessage], **kwargs: Any) -> ChatResponse:
+        msg = "LLM 未配置 (provider=none), 仅规则模式可用"
+        raise LLMNotConfiguredError(msg)
+
+    def chat_stream(
+        self, messages: list[ChatMessage], **kwargs: Any
+    ) -> Iterator[str]:
         msg = "LLM 未配置 (provider=none), 仅规则模式可用"
         raise LLMNotConfiguredError(msg)
 

@@ -224,3 +224,103 @@ def test_chat_response_dataclass() -> None:
     # frozen
     with pytest.raises(AttributeError):
         r.content = "x"  # type: ignore[misc]
+
+
+# ---- P1-5: 流式 chat_stream (真流式, 逐 chunk yield) ----
+
+
+def _make_stream_chunk(content: str | None) -> MagicMock:
+    """构造一个 litellm 流式 chunk (choices[0].delta.content)。"""
+    chunk = MagicMock()
+    chunk.choices = [MagicMock()]
+    chunk.choices[0].delta.content = content
+    return chunk
+
+
+@pytest.mark.unit
+def test_litellm_chat_stream_yields_chunks() -> None:
+    """★ P1-5: litellm 路径真流式, 逐 chunk yield (非整段); None delta 被跳过。"""
+    cfg = LLMConfig(provider=LLMProvider.DEEPSEEK, api_key="sk-test", cloud_confirmed=True)
+    p = LiteLLMProvider(cfg)
+    stream = [
+        _make_stream_chunk("你"),
+        _make_stream_chunk("好"),
+        _make_stream_chunk(None),  # 空 delta 应跳过
+        _make_stream_chunk("世界"),
+    ]
+
+    with patch("silo.llm.provider._litellm_completion", return_value=stream):
+        chunks = list(p.chat_stream([ChatMessage(role="user", content="hi")]))
+
+    assert chunks == ["你", "好", "世界"]
+
+
+@pytest.mark.unit
+def test_litellm_chat_stream_failure_classified() -> None:
+    """★ P1-5: 流式调用失败抛 LLMError (经 classify_exception 分类)。"""
+    cfg = LLMConfig(provider=LLMProvider.DEEPSEEK, api_key="sk-test", cloud_confirmed=True)
+    p = LiteLLMProvider(cfg)
+
+    with patch("silo.llm.provider._litellm_completion", side_effect=Exception("network error")):
+        with pytest.raises(LLMError):
+            list(p.chat_stream([ChatMessage(role="user", content="hi")]))
+
+
+@pytest.mark.unit
+def test_ollama_chat_stream_yields_ndjson() -> None:
+    """★ P1-5: Ollama 流式逐行解析 NDJSON, yield message.content 增量, 读完关闭。"""
+    cfg = LLMConfig(provider=LLMProvider.OLLAMA, model="qwen-test")
+    p = LiteLLMProvider(cfg)
+
+    # bytes 字面量不能含非 ASCII (中文), 故用 str + encode("utf-8")
+    ndjson_lines = [
+        (line + "\n").encode("utf-8")
+        for line in [
+            '{"message": {"role": "assistant", "content": "你好"}}',
+            '{"message": {"content": "世界"}}',
+            '{"done": true}',
+        ]
+    ]
+    mock_resp = MagicMock()
+    mock_resp.__iter__.return_value = iter(ndjson_lines)
+
+    with (
+        patch("silo.llm.provider._ping_local_host", return_value=True),
+        patch("urllib.request.urlopen", return_value=mock_resp),
+    ):
+        chunks = list(p.chat_stream([ChatMessage(role="user", content="hi")]))
+
+    assert chunks == ["你好", "世界"]
+    mock_resp.close.assert_called_once()
+
+
+@pytest.mark.unit
+def test_openai_compatible_chat_stream_yields_sse() -> None:
+    """★ P1-5: LM Studio/OpenAI 流式解析 SSE ``data:`` 行, yield delta.content。"""
+    cfg = LLMConfig(provider=LLMProvider.LMSTUDIO, model="qwen-test")
+    p = LiteLLMProvider(cfg)
+
+    sse_lines = [
+        b'data: {"choices": [{"delta": {"content": "Hello"}}]}\n',
+        b'data: {"choices": [{"delta": {"content": " world"}}]}\n',
+        b'data: [DONE]\n',
+    ]
+    mock_resp = MagicMock()
+    mock_resp.__iter__.return_value = iter(sse_lines)
+
+    with (
+        patch("silo.llm.provider._ping_local_host", return_value=True),
+        patch("urllib.request.urlopen", return_value=mock_resp),
+    ):
+        chunks = list(p.chat_stream([ChatMessage(role="user", content="hi")]))
+
+    assert chunks == ["Hello", " world"]
+    mock_resp.close.assert_called_once()
+
+
+@pytest.mark.unit
+def test_null_provider_chat_stream_raises() -> None:
+    """★ P1-5: NullProvider.chat_stream 抛 LLMNotConfiguredError (无 LLM 时不可流式)。"""
+    p = NullProvider()
+    with pytest.raises(LLMNotConfiguredError):
+        list(p.chat_stream([ChatMessage(role="user", content="hi")]))
