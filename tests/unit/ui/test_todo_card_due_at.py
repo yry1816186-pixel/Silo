@@ -20,14 +20,14 @@ from silo.ui.widgets.todo_card import TodoCard
 
 
 def _make_todo(**kwargs):
-    defaults = dict(
-        id=1,
-        fingerprint="fp_test",
-        title="测试待办",
-        status=TodoStatus.OPEN,
-        priority=Priority.HIGH,
-        created_at=time.time(),
-    )
+    defaults = {
+        "id": 1,
+        "fingerprint": "fp_test",
+        "title": "测试待办",
+        "status": TodoStatus.OPEN,
+        "priority": Priority.HIGH,
+        "created_at": time.time(),
+    }
     defaults.update(kwargs)
     return Todo(**defaults)
 

@@ -893,9 +893,10 @@ class TestDataExport:
     def test_export_empty_db(self, capsys, tmp_path) -> None:
         # 真实空 sqlite db
         import sqlite3
+        from contextlib import closing
 
         db = tmp_path / "silo.db"
-        with sqlite3.connect(str(db)) as conn:
+        with closing(sqlite3.connect(str(db))) as conn:
             conn.execute("CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT)")
         rc = _data_export(db)
         assert rc == 0

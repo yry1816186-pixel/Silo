@@ -13,15 +13,14 @@ import time
 import pytest
 
 from silo.core.models import Priority, Todo, TodoStatus
-from silo.ui.themes.manager import LIGHT, LIGHT_WARM, MIDNIGHT, NORD, Palette, get_palette
-from silo.ui.widgets.todo_card import TodoCard
+from silo.ui.themes.manager import LIGHT, LIGHT_WARM, NORD, get_palette
 
 
 def _make_todo(**kwargs):
-    defaults = dict(
-        id=1, fingerprint="fp_test", title="测试待办", status=TodoStatus.OPEN,
-        priority=Priority.HIGH, created_at=time.time(),
-    )
+    defaults = {
+        "id": 1, "fingerprint": "fp_test", "title": "测试待办", "status": TodoStatus.OPEN,
+        "priority": Priority.HIGH, "created_at": time.time(),
+    }
     defaults.update(kwargs)
     return Todo(**defaults)
 
@@ -30,11 +29,12 @@ def _make_todo(**kwargs):
 def test_batch_bar_uses_current_theme_palette(qapp):
     """批量工具栏的颜色应来自当前主题 (render_todos 缓存的 palette),
     而非硬编码 midnight。"""
-    from PySide6.QtWidgets import QStackedWidget, QWidget, QVBoxLayout, QScrollArea
+    from unittest.mock import MagicMock
+
+    from PySide6.QtWidgets import QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
     from silo.ui.list_renderer import ListRenderer, RenderCallbacks, RenderContext
     from silo.ui.widgets.common import ToastHost
-    from unittest.mock import MagicMock
 
     # 用 LIGHT 主题 (与 midnight 差异最大, 容易暴露硬编码 bug)
     light_palette = LIGHT
@@ -98,11 +98,12 @@ def test_batch_bar_uses_current_theme_palette(qapp):
 @pytest.mark.ui
 def test_batch_bar_palette_changes_with_theme(qapp):
     """切换主题后, 新建的批量栏用新主题色。"""
-    from PySide6.QtWidgets import QStackedWidget, QWidget, QVBoxLayout, QScrollArea
+    from unittest.mock import MagicMock
+
+    from PySide6.QtWidgets import QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
     from silo.ui.list_renderer import ListRenderer, RenderCallbacks, RenderContext
     from silo.ui.widgets.common import ToastHost
-    from unittest.mock import MagicMock
 
     stack = QStackedWidget()
     for _ in range(3):

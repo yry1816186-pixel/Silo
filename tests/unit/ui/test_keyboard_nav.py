@@ -10,25 +10,25 @@
 from __future__ import annotations
 
 import time
+from unittest.mock import MagicMock
 
 import pytest
-from unittest.mock import MagicMock
 
 from silo.core.models import Priority, Todo, TodoStatus
 from silo.ui.themes.manager import MIDNIGHT
 from silo.ui.widgets.todo_card import TodoCard
 
 
-def _make_todo(id, title="测试"):
+def _make_todo(todo_id, title="测试"):
     return Todo(
-        id=id, fingerprint=f"fp_{id}", title=f"{title}{id}",
+        id=todo_id, fingerprint=f"fp_{todo_id}", title=f"{title}{todo_id}",
         status=TodoStatus.OPEN, priority=Priority.HIGH, created_at=time.time(),
     )
 
 
 def _make_renderer_with_cards(qapp, card_todos):
     """造一个 ListRenderer + 手动塞入 _todo_cards (不走完整 render)。"""
-    from PySide6.QtWidgets import QStackedWidget, QWidget, QVBoxLayout, QScrollArea
+    from PySide6.QtWidgets import QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
     from silo.ui.list_renderer import ListRenderer
 

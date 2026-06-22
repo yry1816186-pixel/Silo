@@ -575,16 +575,71 @@ class TestReleaseDownloadUrl:
 
 
 class TestCheckForUpdates:
-    def test_no_newer(self) -> None:
-        from silo.platform.updater import check_for_updates
+    """check_for_updates 单测。
 
-        result = check_for_updates(current_version="99.0.0")
-        assert result.available is False or result.error
+    根因修复: 原实现调真实 ``urllib.request.urlopen`` 撞 GitHub API, 网络失败时
+    底层 socket/tempfile GC 触发 ``PytestUnraisableExceptionWarning``, 被
+    ``filterwarnings = ["error"]`` 升级为失败。改为 mock urlopen 返回确定性
+    manifest, 测试成为快速/确定/无网络依赖的真单测。
+    """
 
-    def test_empty_version(self) -> None:
-        from silo.platform.updater import check_for_updates
+    @staticmethod
+    def _fake_urlopen(manifest_text: str) -> MagicMock:
+        """构造 urlopen 的 mock: context manager, read() 返回 manifest 字节。"""
+        resp = MagicMock()
+        resp.__enter__ = MagicMock(return_value=resp)
+        resp.__exit__ = MagicMock(return_value=False)
+        resp.read = MagicMock(return_value=manifest_text.encode("utf-8"))
+        return resp
 
-        assert check_for_updates(current_version="") is not None
+    def test_no_newer(self, monkeypatch) -> None:
+        from silo.platform import updater
+
+        # manifest 版本 1.0.0 远低于 current 99.0.0 → is_newer=False → available=False
+        manifest = (
+            "version: 1.0.0\nreleaseDate: 2026-01-01\n"
+            "path: Silo-Setup-1.0.0.exe\nsha256: abc\nsize: 100\n"
+        )
+        monkeypatch.setattr(
+            updater.urllib.request, "urlopen",
+            lambda *a, **kw: self._fake_urlopen(manifest),
+        )
+        # 单测不验签 (签名基础设施由 test_updater 单独覆盖)
+        monkeypatch.setattr(updater, "_verify_signature", lambda *a, **kw: True)
+
+        result = updater.check_for_updates(current_version="99.0.0")
+        assert result.latest is not None
+        assert result.latest.version == "1.0.0"
+        assert result.is_newer is False
+        assert result.available is False
+
+    def test_empty_version(self, monkeypatch) -> None:
+        from silo.platform import updater
+
+        manifest = "version: 0.0.1\nreleaseDate: 2026-01-01\npath: x.exe\nsha256:\nsize: 0\n"
+        monkeypatch.setattr(
+            updater.urllib.request, "urlopen",
+            lambda *a, **kw: self._fake_urlopen(manifest),
+        )
+        monkeypatch.setattr(updater, "_verify_signature", lambda *a, **kw: True)
+
+        # current_version="" → 内部回退到 silo.__version__, manifest 远低于它
+        result = updater.check_for_updates(current_version="")
+        assert result is not None
+        assert result.available is False
+
+    def test_network_error_returns_error_result(self, monkeypatch) -> None:
+        """网络不可达时优雅降级 (result.error 非空, 不抛)。"""
+        from silo.platform import updater
+
+        def _raise(*a, **kw):
+            raise OSError("network unreachable")
+
+        monkeypatch.setattr(updater.urllib.request, "urlopen", _raise)
+
+        result = updater.check_for_updates(current_version="1.0.0")
+        assert result.error
+        assert result.available is False
 
 
 # ---------------------------------------------------------------------------

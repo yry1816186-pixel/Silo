@@ -166,7 +166,7 @@ class TestEnsureInitialized:
             return MagicMock(datasources=[_entry(db_dir="/no")])
 
         with (
-            patch("silo.app.load_settings", side_effect=fake_load),
+            patch("silo.app.load_settings_with_recovery", side_effect=fake_load),
             patch(
                 "silo.datasources.wechat.auto_setup.auto_setup_wechat",
                 return_value=MagicMock(ok=False),
@@ -718,7 +718,7 @@ class TestAssembleComponents:
             patch("silo.app.Repository"),
             patch("silo.app.load_builtin_backends"),
             patch("silo.app.Analyzer"),
-            patch("silo.app.create_provider"),
+            patch("silo.app.create_gateway"),
             patch("silo.app.Scheduler"),
             patch("silo.agent.engine.AgentEngine"),
         ):
@@ -741,7 +741,7 @@ class TestAssembleComponents:
             patch("silo.app.load_builtin_backends"),
             patch("silo.app.registry.get"),
             patch("silo.app.Analyzer"),
-            patch("silo.app.create_provider"),
+            patch("silo.app.create_gateway"),
             patch("silo.app.Scheduler"),
             patch("silo.agent.engine.AgentEngine"),
         ):
@@ -760,7 +760,7 @@ class TestAssembleComponents:
             patch("silo.app.load_builtin_backends"),
             patch("silo.app.registry.get", return_value=None),
             patch("silo.app.Analyzer"),
-            patch("silo.app.create_provider"),
+            patch("silo.app.create_gateway"),
             patch("silo.app.Scheduler"),
             patch("silo.agent.engine.AgentEngine"),
         ):
@@ -785,7 +785,7 @@ class TestAssembleComponents:
             patch("silo.app.load_builtin_backends"),
             patch("silo.app.registry.get", return_value=ds_cls),
             patch("silo.app.Analyzer"),
-            patch("silo.app.create_provider"),
+            patch("silo.app.create_gateway"),
             patch("silo.app.Scheduler"),
             patch("silo.agent.engine.AgentEngine"),
         ):
@@ -805,7 +805,7 @@ class TestAssembleComponents:
             patch("silo.app.Repository"),
             patch("silo.app.load_builtin_backends"),
             patch("silo.app.Analyzer"),
-            patch("silo.app.create_provider"),
+            patch("silo.app.create_gateway"),
             patch("silo.app.Scheduler"),
             patch("silo.agent.engine.AgentEngine", side_effect=RuntimeError("agent broke")),
         ):
@@ -813,13 +813,13 @@ class TestAssembleComponents:
         assert components["agent"] is None
 
     def test_none_settings_loads_default(self) -> None:
-        with patch("silo.app.load_settings") as ls:
+        with patch("silo.app.load_settings_with_recovery") as ls:
             ls.return_value = MagicMock(datasources=[], language="zh")
             with (
                 patch("silo.app.Repository"),
                 patch("silo.app.load_builtin_backends"),
                 patch("silo.app.Analyzer"),
-                patch("silo.app.create_provider"),
+                patch("silo.app.create_gateway"),
                 patch("silo.app.Scheduler"),
                 patch("silo.agent.engine.AgentEngine"),
             ):

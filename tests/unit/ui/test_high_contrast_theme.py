@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from silo.core.config import ThemeName
 from silo.ui.themes.contrast_utils import contrast_ratio, meets_wcag_aaa
 from silo.ui.themes.manager import (
     HIGH_CONTRAST,
@@ -20,8 +21,6 @@ from silo.ui.themes.manager import (
     prefers_reduced_motion,
     set_reduced_motion,
 )
-from silo.core.config import ThemeName
-
 
 # ---------------------------------------------------------------------------
 # HIGH_CONTRAST 主题存在性

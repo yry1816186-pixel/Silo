@@ -21,10 +21,10 @@ from silo.ui.widgets.todo_card import TodoCard
 
 
 def _make_todo(**kwargs):
-    defaults = dict(
-        id=1, fingerprint="fp_test", title="测试待办", status=TodoStatus.OPEN,
-        priority=Priority.HIGH, created_at=time.time(),
-    )
+    defaults = {
+        "id": 1, "fingerprint": "fp_test", "title": "测试待办", "status": TodoStatus.OPEN,
+        "priority": Priority.HIGH, "created_at": time.time(),
+    }
     defaults.update(kwargs)
     return Todo(**defaults)
 
@@ -85,7 +85,7 @@ def test_dismiss_button_emits_signal(qapp):
     card = TodoCard(_make_todo(id=42), MIDNIGHT)
     try:
         received = []
-        card.dismiss_clicked.connect(lambda tid: received.append(tid))
+        card.dismiss_clicked.connect(received.append)
         dismiss_btns = _find_buttons_by_text(card, "忽略")
         assert dismiss_btns
         dismiss_btns[0].click()
@@ -102,7 +102,8 @@ def test_dismiss_and_done_buttons_both_visible(qapp):
     try:
         done_btns = _find_buttons_by_text(card, "完成")
         dismiss_btns = _find_buttons_by_text(card, "忽略")
-        assert done_btns and dismiss_btns, "完成和忽略都应外露"
+        assert done_btns, "完成按钮应外露"
+        assert dismiss_btns, "忽略按钮应外露"
         # 两者都应可见
         assert done_btns[0].isVisible() or not done_btns[0].isHidden()
         assert dismiss_btns[0].isVisible() or not dismiss_btns[0].isHidden()

@@ -10,7 +10,6 @@ from silo.ui.themes.contrast_utils import (
     relative_luminance,
 )
 
-
 # ---------------------------------------------------------------------------
 # 公式正确性 (WCAG 2.1 已知值)
 # ---------------------------------------------------------------------------
@@ -96,7 +95,13 @@ def test_meets_aaa_stricter():
 def test_all_themes_text_on_bg_meets_aa():
     """全主题: 主文字 (text) on 主背景 (bg) ≥ 4.5:1 (WCAG AA 正常文字)。"""
     from silo.ui.themes.manager import (
-        DARK, LIGHT, LIGHT_COOL, LIGHT_WARM, MIDNIGHT, NORD, SOLARIZED,
+        DARK,
+        LIGHT,
+        LIGHT_COOL,
+        LIGHT_WARM,
+        MIDNIGHT,
+        NORD,
+        SOLARIZED,
     )
 
     themes = {
@@ -116,7 +121,13 @@ def test_all_themes_text_on_bg_meets_aa():
 def test_all_themes_text_on_card_meets_aa():
     """全主题: 主文字 on 卡片背景 ≥ 4.5:1。"""
     from silo.ui.themes.manager import (
-        DARK, LIGHT, LIGHT_COOL, LIGHT_WARM, MIDNIGHT, NORD, SOLARIZED,
+        DARK,
+        LIGHT,
+        LIGHT_COOL,
+        LIGHT_WARM,
+        MIDNIGHT,
+        NORD,
+        SOLARIZED,
     )
 
     themes = {
@@ -136,7 +147,13 @@ def test_all_themes_text_on_card_meets_aa():
 def test_all_themes_text_dim_on_bg_meets_aa_large():
     """全主题: 次要文字 (text_dim) on bg ≥ 3:1 (大文字 AA, 次要文字放宽)。"""
     from silo.ui.themes.manager import (
-        DARK, LIGHT, LIGHT_COOL, LIGHT_WARM, MIDNIGHT, NORD, SOLARIZED,
+        DARK,
+        LIGHT,
+        LIGHT_COOL,
+        LIGHT_WARM,
+        MIDNIGHT,
+        NORD,
+        SOLARIZED,
     )
 
     themes = {
@@ -156,7 +173,13 @@ def test_all_themes_text_dim_on_bg_meets_aa_large():
 def test_all_themes_accent_on_bg_meets_focus_3to1():
     """全主题: accent on bg ≥ 3:1 (焦点环/图标对比度要求)。"""
     from silo.ui.themes.manager import (
-        DARK, LIGHT, LIGHT_COOL, LIGHT_WARM, MIDNIGHT, NORD, SOLARIZED,
+        DARK,
+        LIGHT,
+        LIGHT_COOL,
+        LIGHT_WARM,
+        MIDNIGHT,
+        NORD,
+        SOLARIZED,
     )
 
     themes = {

@@ -6,10 +6,10 @@ import pytest
 from silo.core.models import TodoStatus
 
 
-def _add_and_get(repo, *, id, title="测试待办", source_wxid="chat_456",
+def _add_and_get(repo, *, todo_id, title="测试待办", source_wxid="chat_456",
                  source_sender_id="sender_123", source_sender="张三"):
     """插入一个 todo 并查回 (用于 record_dismiss/done 需要 todo 对象)。"""
-    fp = f"fp_{id}"
+    fp = f"fp_{todo_id}"
     repo.add_todo(
         fingerprint=fp,
         title=title,
@@ -18,7 +18,7 @@ def _add_and_get(repo, *, id, title="测试待办", source_wxid="chat_456",
         source_sender=source_sender,
         status=TodoStatus.OPEN,
     )
-    return repo.get_todo(id)
+    return repo.get_todo(todo_id)
 
 
 # ---------------------------------------------------------------------------
@@ -39,7 +39,7 @@ def test_repo_get_sender_feedback_stats_with_dismiss(repo):
     from silo.core.feedback import record_dismiss
 
     for i in range(3):
-        todo = _add_and_get(repo, id=i + 1, title=f"测试待办 {i}")
+        todo = _add_and_get(repo, todo_id=i + 1, title=f"测试待办 {i}")
         record_dismiss(repo, todo, emit_events=False)
 
     stats = repo.get_sender_feedback_stats("sender_123", "chat_456")
@@ -50,10 +50,10 @@ def test_repo_get_sender_feedback_stats_with_dismiss(repo):
 @pytest.mark.unit
 def test_repo_get_sender_feedback_stats_mixed(repo):
     """2 done + 1 dismiss。"""
-    from silo.core.feedback import record_done, record_dismiss
+    from silo.core.feedback import record_dismiss, record_done
 
     for i, action in enumerate(["done", "done", "dismiss"]):
-        todo = _add_and_get(repo, id=i + 1, title=f"测试 {i}")
+        todo = _add_and_get(repo, todo_id=i + 1, title=f"测试 {i}")
         if action == "done":
             record_done(repo, todo, emit_events=False)
         else:
@@ -69,7 +69,7 @@ def test_repo_get_sender_feedback_stats_isolated_per_chat(repo):
     """会话 A 的 dismiss 不影响会话 B。"""
     from silo.core.feedback import record_dismiss
 
-    todo = _add_and_get(repo, id=1, source_wxid="chat_A", source_sender_id="sender_X")
+    todo = _add_and_get(repo, todo_id=1, source_wxid="chat_A", source_sender_id="sender_X")
     record_dismiss(repo, todo, emit_events=False)
 
     stats_a = repo.get_sender_feedback_stats("sender_X", "chat_A")
@@ -92,7 +92,7 @@ def test_repo_get_sender_feedback_stats_cross_chat_when_no_wxid(repo):
 
     # 同一发送人在两个会话各 dismiss 一次
     for i, wxid in enumerate(["chat_A", "chat_B"]):
-        todo = _add_and_get(repo, id=i + 1, source_wxid=wxid, source_sender_id="sender_X")
+        todo = _add_and_get(repo, todo_id=i + 1, source_wxid=wxid, source_sender_id="sender_X")
         record_dismiss(repo, todo, emit_events=False)
 
     stats = repo.get_sender_feedback_stats("sender_X", "")
@@ -122,7 +122,7 @@ def test_get_sender_stats_all_dismiss(repo):
     from silo.core.feedback import get_sender_stats, record_dismiss
 
     for i in range(3):
-        todo = _add_and_get(repo, id=i + 1)
+        todo = _add_and_get(repo, todo_id=i + 1)
         record_dismiss(repo, todo, emit_events=False)
 
     stats = get_sender_stats(repo, "sender_123", "chat_456")
@@ -134,10 +134,10 @@ def test_get_sender_stats_all_dismiss(repo):
 @pytest.mark.unit
 def test_get_sender_stats_mixed_trust(repo):
     """2 done + 1 dismiss → trust_score ≈ 0.67。"""
-    from silo.core.feedback import get_sender_stats, record_done, record_dismiss
+    from silo.core.feedback import get_sender_stats, record_dismiss, record_done
 
     for i, action in enumerate(["done", "done", "dismiss"]):
-        todo = _add_and_get(repo, id=i + 1)
+        todo = _add_and_get(repo, todo_id=i + 1)
         if action == "done":
             record_done(repo, todo, emit_events=False)
         else:
