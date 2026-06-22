@@ -67,6 +67,7 @@ class TodoCandidate:
     source_msg_ts: int = 0
     priority: int = 3  # 1 高 / 2 中 / 3 低
     due_hint: str = ""
+    due_at: float | None = None  # 解析后的截止时间戳 (None=无法解析)
     confidence: float = 1.0
     fingerprint: str = ""
 
@@ -76,7 +77,11 @@ class TodoCandidate:
         except (TypeError, ValueError):
             self.confidence = 1.0
         if not self.fingerprint:
-            self.fingerprint = _make_fingerprint(self.source_wxid, self.title, self.due_hint)
+            # v4: fingerprint 基于归一化 title (同义标题去重生效)
+            from silo.llm.title_norm import title_fingerprint
+
+            canon_title = title_fingerprint(self.title)
+            self.fingerprint = _make_fingerprint(self.source_wxid, canon_title, self.due_hint)
 
 
 @dataclass(slots=True)
@@ -380,6 +385,7 @@ class Analyzer:
                     source_msg_ts=msg.timestamp,
                     priority=self._fallback_priority(score, due_hint, text=text),
                     due_hint=due_hint,
+                    due_at=self._fallback_due_at(text, due_hint),
                     confidence=max(0.45, min(0.78, score / 100.0 * 0.8)),
                 )
             )
@@ -403,6 +409,50 @@ class Analyzer:
         from silo.llm.analyzer_rules import fallback_due_hint
 
         return fallback_due_hint(text)
+
+    @staticmethod
+    def _fallback_due_at(text: str, due_hint: str = "") -> float | None:
+        """解析 due_hint/text 为 due_at 时间戳 (规则层用)。"""
+        from silo.llm.analyzer_rules import fallback_due_at
+
+        return fallback_due_at(text, due_hint)
+
+    # ---- v4: LLM 层归一化/解析/门禁 ----
+
+    @staticmethod
+    def _canonicalize_llm_title(raw: str) -> str:
+        """LLM title 过归一化 (去客套 + 抽核心动作 + 截断)。
+
+        归一化后更短、更聚焦, 也让 fingerprint 跨同义标题稳定。
+        """
+        from silo.llm.title_norm import canonicalize_title
+
+        canon = canonicalize_title(raw)
+        return canon or raw
+
+    @staticmethod
+    def _parse_llm_due_at(due_hint: str) -> float | None:
+        """把 LLM 输出的 due_hint 字符串解析为 due_at 时间戳。
+
+        解析失败返回 None, 调用方/UI 回退显示原始 due_hint 字符串。
+        """
+        from silo.llm.due_parser import parse_due_hint
+
+        if not due_hint:
+            return None
+        due_at, _ = parse_due_hint(due_hint)
+        return due_at
+
+    @staticmethod
+    def _mark_low_confidence(detail: str, confidence: float) -> str:
+        """低置信度 (< 0.5) 待办在 detail 加 [存疑] 前缀, UI 可识别并折叠。
+
+        不改 title (保持可读); 用 detail 前缀作门禁信号, 让 UI 层决定
+        是否折叠到 "存疑" 区, 而非在 analyzer 层删除 (用户可能想看到)。
+        """
+        if confidence < 0.5 and "[存疑]" not in detail:
+            return f"[存疑] {detail}" if detail else "[存疑]"
+        return detail
 
     @staticmethod
     def _fallback_title(text: str) -> str:
@@ -548,7 +598,7 @@ class Analyzer:
             )
             for win, filtered in batch
         ]
-        user_prompt = build_batch_user_prompt(temp_wins)
+        user_prompt = build_batch_user_prompt(temp_wins, language=self.language)
 
         try:
             response = self.provider.chat(
@@ -600,10 +650,19 @@ class Analyzer:
                 if trigger_msg
                 else max((m.timestamp for m, _ in filtered), default=0)
             )
+            # v4: LLM title 过归一化 (去客套 + 抽核心动作)
+            raw_title = _candidate_str(c, "title")
+            canon_title = self._canonicalize_llm_title(raw_title)
+            # v4: due_hint 解析为 due_at
+            raw_due_hint = _candidate_str(c, "due_hint")
+            due_at = self._parse_llm_due_at(raw_due_hint)
+            # v4: confidence 门禁 — 低置信度在 detail 加 [存疑] 前缀
+            conf = self._candidate_confidence(c, trigger_score)
+            detail = self._mark_low_confidence(_candidate_str(c, "detail"), conf)
             out.append(
                 TodoCandidate(
-                    title=_candidate_str(c, "title"),
-                    detail=_candidate_str(c, "detail"),
+                    title=canon_title,
+                    detail=detail,
                     source_chat=win.chat_display,
                     source_wxid=win.chat_id,
                     source_sender=trigger_msg.sender_display if trigger_msg else "",
@@ -611,8 +670,9 @@ class Analyzer:
                     extracted_from_msg_fp=trigger_msg.fingerprint if trigger_msg else "",
                     source_msg_ts=latest_ts,
                     priority=_candidate_int(c, "priority", 3),
-                    due_hint=_candidate_str(c, "due_hint"),
-                    confidence=self._candidate_confidence(c, trigger_score),
+                    due_hint=raw_due_hint,
+                    due_at=due_at,
+                    confidence=conf,
                 )
             )
         return out
@@ -680,7 +740,7 @@ class Analyzer:
             is_group=win.is_group,
             messages=[m for m, _ in filtered],
         )
-        user_prompt = build_user_prompt(temp_win)
+        user_prompt = build_user_prompt(temp_win, language=self.language)
 
         try:
             response = self.provider.chat(

@@ -194,9 +194,25 @@ def fallback_title(text: str) -> str:
     cleaned = re.split(r"[。！？!?；;\n]", cleaned, maxsplit=1)[0].strip()
     cleaned = re.sub(r"开个会", "开会", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned)
-    if len(cleaned) > 42:
-        cleaned = cleaned[:42].rstrip() + "…"
-    return cleaned
+    # v4: 过 title_norm 做最终归一化 (去客套/抽核心动作/截断/指纹友好)
+    from silo.llm.title_norm import canonicalize_title
+
+    return canonicalize_title(cleaned) or cleaned
+
+
+def fallback_due_at(text: str, due_hint: str = "") -> float | None:
+    """从文本/due_hint 解析出 due_at 时间戳。
+
+    优先用已有的 due_hint (已抽出); 没有则从 text 全量尝试解析。
+    解析失败返回 None (调用方保留 due_hint 字符串, 卡片回退显示)。
+    """
+    from silo.llm.due_parser import parse_due_hint
+
+    target = due_hint or text
+    if not target:
+        return None
+    due_at, _ = parse_due_hint(target)
+    return due_at
 
 
 __all__ = [
@@ -210,6 +226,7 @@ __all__ = [
     "FALLBACK_STRONG_DIRECT_RE",
     "FALLBACK_URGENT_DUE_RE",
     "FALLBACK_URGENT_WORDS_RE",
+    "fallback_due_at",
     "fallback_due_hint",
     "fallback_priority",
     "fallback_title",

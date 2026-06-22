@@ -50,6 +50,18 @@ SYSTEM_PROMPT_ZH = """你是消息分析助手,只提取"我"(登录用户)真�
 - 新闻链接/文章分享/视频号 (信息同步, 不是待办)
 
 输出严格 JSON (不要 markdown 标记):
+
+【标题生成规则 - 必须遵守】
+- title 必须是核心动作 + 关键宾语, 不超过 15 字
+- 好标题: "提交月报""回复李经理""周五开会""签到""打卡"
+- 坏标题 (绝对不要): "明天上午10点前把月报发给领导" (太长)、"领导催你" (无动作)、"记得" (无内容)
+- 去掉客套词: "请""麻烦""记得""大家" 不要出现在 title 里
+- 去掉主语: "你帮我" → 直接写动作
+
+【due_hint 格式】
+- 用自然语言写截止时间: "周五""明天上午10点""12月25日""eod""今晚"
+- 无明确截止时间则留空, 不要瞎编
+
 {"todos": [{"title": "要做什么(15字内)", "detail": "谁说的/关键上下文", "priority": 1或2或3, "due_hint": "截止时间,没有则空", "confidence": 0.0到1.0, "source": 会话编号}]}
 priority: 1=高(今天必须/有明确时限) 2=中(近几天) 3=低(有空再说)
 confidence: 只有非常明确才给 0.8 以上; 存疑但仍满足三条件给 0.5-0.7。
@@ -94,8 +106,8 @@ SYSTEM_PROMPT = SYSTEM_PROMPT_ZH
 # 每次 prompt 修改 (正例/反例/格式要求) 都 bump 版本号,
 # 配合 ``tests/eval/`` golden set 在 CI 跑回归, 防止 prompt 漂移。
 # 版本号也写入 :class:`Todo` 的元信息便于回溯 (R3 加字段)。
-PROMPT_VERSION = "2.1.0-zh"
-PROMPT_VERSION_EN = "2.1.0-en"
+PROMPT_VERSION = "3.0.0-zh"
+PROMPT_VERSION_EN = "3.0.0-en"
 
 
 def get_system_prompt(language: str = "zh-CN") -> str:
@@ -143,15 +155,23 @@ def supports_json_mode(provider: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def build_user_prompt(win: ChatWindow) -> str:
+def build_user_prompt(win: ChatWindow, *, language: str = "zh-CN") -> str:
     """把 :class:`ChatWindow` 格式化为 LLM 用户提示词。
 
     Args:
         win: 会话窗口 (含消息列表)。
+        language: 语言代码 ("zh-CN" 或 "en-US"), 决定提示词模板语言。
 
     Returns:
         格式化的用户消息文本。
     """
+    if language.startswith("en"):
+        return _build_user_prompt_en(win)
+    return _build_user_prompt_zh(win)
+
+
+def _build_user_prompt_zh(win: ChatWindow) -> str:
+    """中文版用户提示词。"""
     chat_type = "群聊" if win.is_group else "私聊"
     lines = [f"会话: {win.chat_display} ({chat_type})"]
     if win.messages:
@@ -169,11 +189,30 @@ def build_user_prompt(win: ChatWindow) -> str:
     return "\n".join(lines)
 
 
+def _build_user_prompt_en(win: ChatWindow) -> str:
+    """English version of the user prompt."""
+    chat_type = "group" if win.is_group else "private"
+    lines = [f"Chat: {win.chat_display} ({chat_type})"]
+    if win.messages:
+        t0 = time.strftime("%m-%d %H:%M", time.localtime(win.messages[0].timestamp))
+        t1 = time.strftime("%m-%d %H:%M", time.localtime(win.messages[-1].timestamp))
+        lines.append(f"Time: {t0} ~ {t1}")
+    lines.append("Messages below (sender: content):\n")
+    for m in win.messages:
+        text = m.text or ""
+        if len(text) > 250:
+            text = text[:250] + "…"
+        ts = time.strftime("%H:%M", time.localtime(m.timestamp))
+        sender = m.sender_display or "?"
+        lines.append(f"[{ts}] {sender}: {text}")
+    return "\n".join(lines)
+
+
 # 单个会话块在批量 prompt 里的分隔标记。LLM 输出里用 source 字段回溯。
 _BATCH_BLOCK_SEP = "\n\n==========\n\n"
 
 
-def build_batch_user_prompt(wins: Sequence[ChatWindow]) -> str:
+def build_batch_user_prompt(wins: Sequence[ChatWindow], *, language: str = "zh-CN") -> str:
     """把多个会话合并成一次 LLM 调用的用户提示词 (减调用次数, 降延迟)。
 
     每个会话包成一个带 ``[会话N: <名>]`` 标记的块, 要求 LLM 在输出的每个
@@ -181,10 +220,18 @@ def build_batch_user_prompt(wins: Sequence[ChatWindow]) -> str:
 
     Args:
         wins: 多个会话窗口。
+        language: 语言代码 ("zh-CN" 或 "en-US"), 决定提示词模板语言。
 
     Returns:
         合并后的用户提示词。
     """
+    if language.startswith("en"):
+        return _build_batch_user_prompt_en(wins)
+    return _build_batch_user_prompt_zh(wins)
+
+
+def _build_batch_user_prompt_zh(wins: Sequence[ChatWindow]) -> str:
+    """中文版批量用户提示词。"""
     header = (
         "下面有多个会话块 (用 ===== 分隔, 每块开头标了 [会话N: 名称])。\n"
         "请分别分析每个会话, 提取我真正需要做的待办。\n"
@@ -198,6 +245,34 @@ def build_batch_user_prompt(wins: Sequence[ChatWindow]) -> str:
             t0 = time.strftime("%m-%d %H:%M", time.localtime(win.messages[0].timestamp))
             t1 = time.strftime("%m-%d %H:%M", time.localtime(win.messages[-1].timestamp))
             block_lines.append(f"时间: {t0} ~ {t1}")
+        block_lines.append("")
+        for m in win.messages:
+            text = m.text or ""
+            if len(text) > 200:
+                text = text[:200] + "…"
+            ts = time.strftime("%H:%M", time.localtime(m.timestamp))
+            sender = m.sender_display or "?"
+            block_lines.append(f"[{ts}] {sender}: {text}")
+        blocks.append("\n".join(block_lines))
+    return header + _BATCH_BLOCK_SEP.join(blocks)
+
+
+def _build_batch_user_prompt_en(wins: Sequence[ChatWindow]) -> str:
+    """English version of the batch user prompt."""
+    header = (
+        "Below are multiple chat blocks (separated by =====, each starts with [Chat N: name]).\n"
+        "Analyze each chat separately and extract to-dos I genuinely need to act on.\n"
+        'Important: every todo in the output MUST include a "source" field, '
+        "set to the chat block number (integer) the todo belongs to.\n"
+    )
+    blocks: list[str] = []
+    for i, win in enumerate(wins, start=1):
+        chat_type = "group" if win.is_group else "private"
+        block_lines = [f"[Chat {i}: {win.chat_display}] ({chat_type})"]
+        if win.messages:
+            t0 = time.strftime("%m-%d %H:%M", time.localtime(win.messages[0].timestamp))
+            t1 = time.strftime("%m-%d %H:%M", time.localtime(win.messages[-1].timestamp))
+            block_lines.append(f"Time: {t0} ~ {t1}")
         block_lines.append("")
         for m in win.messages:
             text = m.text or ""

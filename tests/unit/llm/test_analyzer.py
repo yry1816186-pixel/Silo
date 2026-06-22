@@ -664,3 +664,104 @@ def test_persist_analysis_result(repo: Repository) -> None:
     added_t2, added_f2 = persist_analysis_result(result, repo)
     assert added_t2 == 0
     assert added_f2 == 0
+
+
+# ---------------------------------------------------------------------------
+# Task 5: due_at / title 归一化 / confidence 门禁 接线
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_todo_candidate_has_due_at_field() -> None:
+    """TodoCandidate 有 due_at 字段 (None 默认)。"""
+    tc = TodoCandidate(title="测试")
+    assert tc.due_at is None
+
+
+@pytest.mark.unit
+def test_todo_candidate_fingerprint_uses_normalized_title() -> None:
+    """fingerprint 基于归一化 title — 同义标题指纹相同。"""
+    tc1 = TodoCandidate(title="提交月报", source_wxid="chat_A")
+    tc2 = TodoCandidate(title="把月报提交了", source_wxid="chat_A")
+    tc3 = TodoCandidate(title="月报提交", source_wxid="chat_A")
+    # 三者归一化后关键词集相同 → 指纹相同
+    assert tc1.fingerprint == tc2.fingerprint == tc3.fingerprint
+
+
+@pytest.mark.unit
+def test_todo_candidate_fingerprint_different_for_diff_title() -> None:
+    """不同标题 → 不同指纹。"""
+    tc1 = TodoCandidate(title="提交月报", source_wxid="chat_A")
+    tc2 = TodoCandidate(title="回复邮件", source_wxid="chat_A")
+    assert tc1.fingerprint != tc2.fingerprint
+
+
+@pytest.mark.unit
+def test_fallback_title_uses_canonicalize() -> None:
+    """规则层 fallback_title 过 canonicalize (去客套/抽核心动作)。"""
+    from silo.llm.analyzer_rules import fallback_title
+
+    assert fallback_title("请提交月报") == "提交月报"
+    assert "回复" in fallback_title("领导催你赶紧回复")
+
+
+@pytest.mark.unit
+def test_fallback_due_at_parses_relative() -> None:
+    """fallback_due_at 解析相对时间成时间戳。"""
+    from silo.llm.analyzer_rules import fallback_due_at
+
+    due_at = fallback_due_at("", "明天")
+    assert due_at is not None
+    assert due_at > 0
+
+
+@pytest.mark.unit
+def test_fallback_due_at_returns_none_when_unparseable() -> None:
+    """无法解析时返回 None。"""
+    from silo.llm.analyzer_rules import fallback_due_at
+
+    assert fallback_due_at("", "有空的时候") is None
+    assert fallback_due_at("", "") is None
+
+
+@pytest.mark.unit
+def test_fallback_due_at_prefers_due_hint() -> None:
+    """优先用 due_hint; text 里有时间词但 due_hint 空时才用 text。"""
+    from silo.llm.analyzer_rules import fallback_due_at
+
+    # due_hint 明确 → 用它
+    due_at = fallback_due_at("随便文本", "周五")
+    assert due_at is not None
+
+
+@pytest.mark.unit
+def test_low_confidence_marked_with_prefix() -> None:
+    """低置信度待办 detail 加 [存疑] 前缀。"""
+    detail_low = Analyzer._mark_low_confidence("原详情", 0.3)
+    assert detail_low.startswith("[存疑]")
+    # 高置信度不加前缀
+    detail_high = Analyzer._mark_low_confidence("原详情", 0.8)
+    assert "[存疑]" not in detail_high
+    # 已有前缀不重复加
+    detail_dup = Analyzer._mark_low_confidence("[存疑] 已标记", 0.3)
+    assert detail_dup.count("[存疑]") == 1
+
+
+@pytest.mark.unit
+def test_llm_title_canonicalized() -> None:
+    """LLM title 过归一化。"""
+    assert Analyzer._canonicalize_llm_title("请提交月报") == "提交月报"
+    # 空标题回退原值
+    assert Analyzer._canonicalize_llm_title("") == ""
+
+
+@pytest.mark.unit
+def test_parse_llm_due_at_returns_timestamp() -> None:
+    """LLM due_hint 解析为时间戳。"""
+    due_at = Analyzer._parse_llm_due_at("明天")
+    assert due_at is not None
+    assert due_at > 0
+    # 空字符串 → None
+    assert Analyzer._parse_llm_due_at("") is None
+    # 不可解析 → None
+    assert Analyzer._parse_llm_due_at("有空的时候") is None
