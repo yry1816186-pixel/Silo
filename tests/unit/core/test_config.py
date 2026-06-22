@@ -63,7 +63,15 @@ def test_ui_corner_validation() -> None:
 @pytest.mark.unit
 def test_theme_enum() -> None:
     """ThemeName 枚举值齐全。"""
-    assert {t.value for t in ThemeName} == {"dark", "light", "midnight", "system"}
+    assert {t.value for t in ThemeName} == {
+        "dark",
+        "light",
+        "midnight",
+        "solarized",
+        "nord",
+        "high_contrast",
+        "system",
+    }
 
 
 @pytest.mark.unit
