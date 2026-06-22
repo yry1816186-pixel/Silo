@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🛡️ 崩溃恢复可靠性 + ♿ WCAG 级无障碍 + 🧹 代码质量
+
+三个子项目合并交付。用户反馈"全部要最好的", 本次把崩溃恢复、a11y、
+代码质量三个方向一并做到位。
+
+#### 🛡️ 崩溃恢复 — PID 校验 + 原子写 + 双开安全
+
+修 3 个可靠性 bug (原实现只看 `flag.exists()`, 不校验 pid):
+
+- **双开误判** (最大 bug): 用户双开 Silo 时, 第一个正常退出删哨兵,
+  第二个崩溃时哨兵已被删, 下次启动检测不到崩溃。修复: 解析残留哨兵
+  的 pid, pid 仍存活 → 双开场景不算崩溃; pid 已死 → 算崩溃。
+- **退出删错哨兵**: `_clear_crash_flag` 原无条件删哨兵, 双开时 A 退出
+  会删 B 的哨兵。修复: 只删 pid == 当前 pid 的哨兵。
+- **非原子写**: `write_text` 写到一半崩溃 → 残留半截文件。修复:
+  `_write_sentinel_atomic` 用 tempfile + os.replace (原子)。
+
+新增 3 个辅助函数: `_pid_alive` (跨平台, psutil 优先 fallback ctypes/kill)、
+`_parse_sentinel_pid` (容错解析)、`_write_sentinel_atomic`。
+8 个单测锁住全部场景。
+
+#### ♿ 无障碍 — WCAG 数值断言 + HIGH_CONTRAST 主题 + 减少动效
+
+- **`silo.ui.themes.contrast_utils`**: WCAG 2.1 §1.4.3 对比度公式实现
+  (relative_luminance + contrast_ratio + meets_wcag_aa/aaa)。
+  4 个全主题数值断言锁住: 全 7 主题 text/bg ≥ 4.5:1, accent/bg ≥ 3:1。
+- **HIGH_CONTRAST 主题** (视障用户 / 强光环境): 纯黑 bg + 纯白 text = 21:1
+  (WCAG AAA, 远超 AA), accent 高饱和黄, 注册到 ThemeName/all_themes/next_theme。
+- **减少动效偏好** (前庭障碍用户): `prefers_reduced_motion()` 三态检测
+  (SILO_REDUCED_MOTION 环境变量 > set_reduced_motion 覆盖 > OS 偏好),
+  跨平台 (Windows SystemParametersInfo / macOS universalaccess / GNOME gsettings)。
+- 29 个单测 (contrast_utils 14 + high_contrast 15)。
+
+#### 🧹 代码质量 — app.py 拆分
+
+- **拆出 `silo.app_crash`**: 崩溃恢复逻辑 (7 函数 ~200 行) 独立成模块,
+  app.py 从 **1007 → 812 行 (-19%)**。re-import 保持向后兼容。
+- app.py 聚焦装配 (create_app/assemble_components/run_app),
+  崩溃恢复是独立关注点, 单独模块便于测试维护。
+
+#### 回归测试
+
+- 新增 52 个单测 (crash_recovery 8 + contrast_utils 14 + high_contrast 15
+  + app.py 拆分验证 + 现有测试更新)
+- 全量 **1452 个测试通过**, 0 回归
+
+---
+
 ### 🎨 前端体验重构 (信息架构 + 主题色一致性 + 键盘流)
 
 用户反馈"前端做的很差可用性不强而且太粗糙"。审计后发现: 三态/快捷键/
