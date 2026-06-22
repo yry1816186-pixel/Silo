@@ -175,8 +175,8 @@ def test_flag_write_is_atomic(tmp_data_dir: Path):
     assert f"pid={os.getpid()}" in content
     assert "started=" in content
     # 不应有多余的残留行 (旧 pid 被完全覆盖)
-    lines = [l for l in content.splitlines() if l.strip()]
-    assert all(not l.startswith("pid=") or l == f"pid={os.getpid()}" for l in lines)
+    lines = [line for line in content.splitlines() if line.strip()]
+    assert all(not line.startswith("pid=") or line == f"pid={os.getpid()}" for line in lines)
 
 
 # ---------------------------------------------------------------------------

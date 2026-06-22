@@ -170,6 +170,22 @@ def db_path() -> Path:
     return app_data_dir() / "silo.db"
 
 
+def crash_flag_path() -> Path:
+    """崩溃标志文件路径 (运行时哨兵)。
+
+    - 启动时创建/更新 (写入启动时间戳)
+    - 正常退出时删除 (aboutToQuit 信号触发)
+    - 异常退出 (崩溃/kill -9) 时文件残留 → 下次启动检测到 = 上次崩溃
+
+    Returns:
+        ``<app_data_dir>/.running`` 路径 (文件可能不存在)。
+    """
+    delegated = _live_path("crash_flag_path")
+    if delegated is not None:
+        return delegated
+    return app_data_dir() / ".running"
+
+
 def _restrict_permissions(path: Path) -> None:
     """将目录权限限制为仅当前用户可访问。
 
@@ -249,6 +265,7 @@ __all__ = [
     "app_data_dir",
     "cache_dir",
     "config_path",
+    "crash_flag_path",
     "db_path",
     "logs_dir",
     "reset_path_cache",

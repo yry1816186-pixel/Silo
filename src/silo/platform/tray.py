@@ -22,6 +22,8 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+from silo.ui.i18n import tr
+
 if TYPE_CHECKING:
     from silo.ui.themes.manager import Palette
 
@@ -121,19 +123,19 @@ class TrayController(QObject):
             return True  # 已启动
 
         self._tray = QSystemTrayIcon(_make_badge_icon(0, base_palette=self._palette), self._app)
-        self._tray.setToolTip("思路 Silo")
+        self._tray.setToolTip(tr("思路 Silo"))
 
         # 菜单
         self._menu = QMenu()
-        act_show = QAction("显示主窗口", self._menu)
+        act_show = QAction(tr("显示主窗口"), self._menu)
         act_show.triggered.connect(self.show_window_requested.emit)
-        act_refresh = QAction("立即刷新", self._menu)
+        act_refresh = QAction(tr("立即刷新"), self._menu)
         act_refresh.triggered.connect(self.refresh_requested.emit)
-        act_settings = QAction("设置...", self._menu)
+        act_settings = QAction(tr("设置..."), self._menu)
         act_settings.triggered.connect(self.settings_requested.emit)
         act_sep = QAction(self._menu)
         act_sep.setSeparator(True)
-        act_quit = QAction("退出 Silo", self._menu)
+        act_quit = QAction(tr("退出 Silo"), self._menu)
         act_quit.triggered.connect(self.quit_requested.emit)
 
         self._menu.addAction(act_show)
@@ -162,13 +164,47 @@ class TrayController(QObject):
         if self._tray is None:
             return
         self._tray.setIcon(_make_badge_icon(self._count, base_palette=self._palette))
-        suffix = f" ({self._count} 待办)" if self._count > 0 else ""
-        self._tray.setToolTip(f"思路 Silo{suffix}")
+        suffix = tr(" ({n} 待办)").format(n=self._count) if self._count > 0 else ""
+        self._tray.setToolTip(tr("思路 Silo") + suffix)
 
     def update_palette(self, palette: Palette) -> None:
         """主题切换时更新图标配色。"""
         self._palette = palette
         self.update_badge(self._count)  # 重绘
+
+    def retranslate_ui(self) -> None:
+        """语言热重载: 重建托盘菜单 + tooltip 文本。
+
+        Qt 不支持运行时刷新已显示菜单项的文本, 这里通过重建 QMenu 实现。
+        必须在主线程调用。
+        """
+        if self._tray is None:
+            return
+        # tooltip (含 badge 计数文案)
+        self.update_badge(self._count)
+        # 重建菜单
+        if self._menu is not None:
+            self._menu.clear()
+        else:
+            self._menu = QMenu()
+        act_show = QAction(tr("显示主窗口"), self._menu)
+        act_show.triggered.connect(self.show_window_requested.emit)
+        act_refresh = QAction(tr("立即刷新"), self._menu)
+        act_refresh.triggered.connect(self.refresh_requested.emit)
+        act_settings = QAction(tr("设置..."), self._menu)
+        act_settings.triggered.connect(self.settings_requested.emit)
+        act_sep = QAction(self._menu)
+        act_sep.setSeparator(True)
+        act_quit = QAction(tr("退出 Silo"), self._menu)
+        act_quit.triggered.connect(self.quit_requested.emit)
+
+        self._menu.addAction(act_show)
+        self._menu.addAction(act_refresh)
+        self._menu.addAction(act_settings)
+        self._menu.addAction(act_sep)
+        self._menu.addAction(act_quit)
+
+        self._tray.setContextMenu(self._menu)
 
     def stop(self) -> None:
         """隐藏托盘。"""
