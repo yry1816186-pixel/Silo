@@ -194,6 +194,8 @@ from silo.ui.themes.palettes import (  # noqa: F401, E402  — 有意放在 toke
     LIGHT_COOL,
     LIGHT_WARM,
     MIDNIGHT,
+    NORD,
+    SOLARIZED,
     Palette,
     all_themes,
     get_palette,
@@ -305,6 +307,10 @@ QFrame#card:hover {{
 QFrame#card[selected="true"] {{
     border-color: {p.accent};
     background-color: {p.accent_soft};
+}}
+/* v4: 键盘导航焦点环 (J/K 移动时显示, 与鼠标 hover 区分) */
+QFrame#card[kb_focused="true"] {{
+    border: 2px solid {p.accent};
 }}
 
 /* 首屏总览指标 */
@@ -736,11 +742,28 @@ QFrame#Skeleton {{
 
 /* ---- 可访问性: 键盘焦点环 (v4.0.0) ---- */
 /* 仅在键盘聚焦时显示, 鼠标点击不触发 (Qt 用 :focus 兼顾, 此处用 outline) */
+/* 2.2: 覆盖所有可聚焦控件 (含 QTextEdit / QSpinBox / QDoubleSpinBox),
+   用 outline 不影响布局尺寸, 颜色用 accent 保证全主题对比度 ≥ 3:1 */
 QPushButton:focus, QToolButton:focus, QLineEdit:focus,
+QTextEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
 QComboBox:focus, QCheckBox:focus, QRadioButton:focus,
-QListWidget:focus, QTabBar:focus {{
+QListWidget:focus, QTabBar:focus, QTabWidget:focus {{
     outline: 2px solid {p.accent};
     outline-offset: 1px;
+}}
+
+/* 焦点环颜色用 accent 色, 确保全主题对比度 ≥ 3:1 (深色主题 accent 高亮, 浅色主题 accent 深饱和) */
+/* 输入框聚焦时同时加 border 强调 (与 outline 叠加, 视觉更明显) */
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus,
+QSpinBox:focus, QDoubleSpinBox:focus {{
+    border: 2px solid {p.accent};
+}}
+QComboBox:focus {{
+    border: 2px solid {p.accent};
+}}
+QTabBar:focus {{
+    border: 2px solid {p.accent};
+    border-radius: {t.r_sm};
 }}
 
 /* ---- 命令面板 (v4.0.0 ⌘K) ---- */
@@ -803,6 +826,8 @@ __all__ = [
     "LIGHT_WARM",
     "MIDNIGHT",
     "MOTION",
+    "NORD",
+    "SOLARIZED",
     "TOKENS",
     "DensityMode",
     "MotionTokens",

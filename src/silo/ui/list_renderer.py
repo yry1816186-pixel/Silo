@@ -100,13 +100,83 @@ class ListRenderer:
         # 缓存最近一次 render 的 palette, 供 _make_batch_bar 等异步触发的
         # 渲染使用 (selection_toggled 时无 ctx, 但需用当前主题色, 不能硬编码)
         self._last_palette: Palette = get_palette("midnight")
+        # v4: 键盘导航焦点索引 (J/K 移动, E/X 操作); -1 = 无聚焦
+        self._focused_idx: int = -1
 
     # ------------------------------------------------------------------
     # 三个 tab 的公开入口
     # ------------------------------------------------------------------
 
+    # v4: 键盘导航 (J/K/E/X) — 高效用户 vim 风格操作单条待办
+    def focused_todo_id(self) -> int | None:
+        """当前键盘聚焦的待办 id (无聚焦或卡片不存在返回 None)。"""
+        if 0 <= self._focused_idx < len(self._todo_cards):
+            card = self._todo_cards[self._focused_idx]
+            return card.todo.id
+        return None
+
+    def move_focus(self, delta: int) -> None:
+        """移动键盘焦点 (delta = +1 下移 / -1 上移), 并滚动到可见。
+
+        越界时夹紧到首/末。无卡片时不操作。
+        """
+        if not self._todo_cards:
+            return
+        old = self._focused_idx
+        self._focused_idx = max(0, min(len(self._todo_cards) - 1, self._focused_idx + delta))
+        if old == self._focused_idx:
+            return
+        self._apply_focus_visual()
+
+    def _apply_focus_visual(self) -> None:
+        """把焦点框应用到当前 _focused_idx 指向的卡片 (其余清除)。"""
+        from PySide6.QtWidgets import QScrollArea
+
+        for i, card in enumerate(self._todo_cards):
+            card.setProperty("kb_focused", i == self._focused_idx)
+            # 触发样式刷新 (property 选择器需 polish)
+            card.style().unpolish(card)
+            card.style().polish(card)
+        # 滚动到聚焦卡片
+        if 0 <= self._focused_idx < len(self._todo_cards):
+            target = self._todo_cards[self._focused_idx]
+            try:
+                scroll = self._stack.currentWidget()
+                if isinstance(scroll, QScrollArea):
+                    scroll.ensureWidgetVisible(target)
+            except Exception:
+                log.debug("键盘导航滚动失败 (非致命)", exc_info=True)
+            # 把键盘焦点也给卡片 (让 Tab 能进到按钮)
+            target.setFocus()
+
+    def clear_focus(self) -> None:
+        """清除键盘焦点 (切换 Tab / 重渲染后调用)。"""
+        if self._focused_idx == -1:
+            return
+        self._focused_idx = -1
+        self._apply_focus_visual()
+
+    def act_on_focused(self, action: str) -> bool:
+        """对聚焦的待办执行操作 (E=完成 / X=忽略)。
+
+        Returns:
+            True 如果有聚焦卡片且发了信号; False 无聚焦。
+        """
+        tid = self.focused_todo_id()
+        if tid is None:
+            return False
+        if action == "done":
+            self._todo_action.emit(tid, "done")
+        elif action == "dismiss":
+            self._todo_action.emit(tid, "dismiss")
+        else:
+            return False
+        return True
+
     def render_todos(self, ctx: RenderContext, cb: RenderCallbacks) -> None:
         self._clear_list()
+        # v4: 重渲染后清除键盘焦点 (卡片索引已失效)
+        self.clear_focus()
         # 缓存当前 palette, 供 _make_batch_bar 等异步渲染用 (修硬编码 bug)
         self._last_palette = ctx.palette
         # Bug 修复: 微信离线时顶部置顶离线 banner (提示以下为历史数据)

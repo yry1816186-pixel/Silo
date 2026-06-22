@@ -37,6 +37,7 @@ from datetime import datetime
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
     QFrame,
@@ -45,9 +46,11 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QPlainTextEdit,
     QScrollArea,
     QStackedWidget,
     QTabBar,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -58,6 +61,9 @@ from silo.core.repository import Repository
 from silo.scheduler.engine import RefreshResult, Scheduler
 from silo.ui._main_helpers import (
     DataUpdateRelay as _DataUpdateRelay,
+)
+from silo.ui._main_helpers import (
+    LLMProbe as _LLMProbe,
 )
 from silo.ui._main_helpers import (
     OfflineProbe as _OfflineProbe,
@@ -74,6 +80,7 @@ from silo.ui._main_helpers import (
 from silo.ui._main_helpers import (
     StatusRelay as _StatusRelay,
 )
+from silo.ui.i18n import tr
 from silo.ui.list_renderer import ListRenderer, RenderCallbacks, RenderContext
 from silo.ui.themes.manager import TOKENS, Palette, generate_qss, get_palette, next_theme
 from silo.ui.widgets.common import (
@@ -126,8 +133,15 @@ class MainWindow(QMainWindow):
         self._agent_engine = agent_engine
         self.theme_name = ThemeName(str(initial_theme))
         self.palette: Palette = get_palette(self.theme_name)
+        # 当前生效语言 (用于检测 CONFIG_CHANGED 时 language 是否变化)
+        try:
+            from silo.core.config import load_settings
 
-        self.setWindowTitle("思路 Silo")
+            self._current_language: str = load_settings().language
+        except Exception:
+            self._current_language = "zh-CN"
+
+        self.setWindowTitle(tr("思路 Silo"))
         # v4: 移除 setMaximumWidth(640) 硬上限 (4K 屏窄成竖条); 改弹性尺寸
         self.setMinimumSize(440, 600)
         self.resize(520, 760)
@@ -182,6 +196,8 @@ class MainWindow(QMainWindow):
                 EventType.SESSIONS_ADDED,
             ):
                 bus.subscribe_weak(event_type, self._data_update_relay.forward, owner=self)
+            # Phase 4: 监听配置变更 (语言热重载)
+            bus.subscribe_weak(EventType.CONFIG_CHANGED, self._on_config_changed, owner=self)
         except Exception:
             log.debug("订阅 UI 数据事件失败", exc_info=True)
 
@@ -223,7 +239,17 @@ class MainWindow(QMainWindow):
         self._cd_timer.timeout.connect(self._update_countdown)
         self._cd_timer.start(1000)
 
+        # LLM 可用性定时检测 (每 60 秒后台探测, 不阻塞 UI)
+        # 探测在子线程跑, 结果通过信号回主线程更新 AI 按钮状态
+        self._llm_probe: _LLMProbe | None = None
+        self._llm_timer = QTimer(self)
+        self._llm_timer.timeout.connect(self._on_llm_tick)
+        self._llm_timer.start(60000)
+
         self._install_shortcuts()
+
+        # 启动后立即检测一次 AI 按钮状态
+        self._update_ai_button_state()
 
     # ==================================================================
     # Bug 修复: 微信离线探测 + UI 联动
@@ -351,6 +377,26 @@ class MainWindow(QMainWindow):
 
         root.addWidget(self._build_status_bar())
 
+        # 2.3: 显式 Tab 顺序 — 顶栏按钮 → 搜索框 → 筛选下拉 → 排序下拉 → Tab 栏
+        # (列表内容是 QScrollArea 内动态卡片, 由其内部 focusProxy 处理)
+        from PySide6.QtWidgets import QWidget as _QWidget
+
+        prev: _QWidget | None = None
+        for w in (
+            self._theme_btn,
+            self._quick_add_btn,
+            self._refresh_btn,
+            self._ai_btn,
+            self._settings_btn,
+            self._search,
+            self._pri_filter,
+            self._sort,
+            self._tabbar,
+        ):
+            if prev is not None:
+                self.setTabOrder(prev, w)
+            prev = w
+
     def _build_header(self) -> QWidget:
         """顶部标题栏 + 工具按钮。"""
         t = TOKENS
@@ -362,39 +408,58 @@ class MainWindow(QMainWindow):
 
         # v4: 品牌 logo 用 SVG 图标替代 emoji
         brand = IconLabel("brand", size=t.icon_md, palette=self.palette)
+        brand.setAccessibleName(tr("Silo 品牌图标"))
+        brand.setAccessibleDescription(tr("思路 Silo 应用品牌标识"))
         h.addWidget(brand)
-        title = QLabel("思路 Silo")
+        title = QLabel(tr("思路 Silo"))
         title.setObjectName("pageTitle")
         title.setStyleSheet("border: none; background: transparent;")
+        title.setAccessibleName(tr("应用标题"))
+        title.setAccessibleDescription(tr("思路 Silo 主窗口标题"))
+        # Phase 4: 保存引用供 retranslate_ui() 更新文本
+        self._page_title = title
         h.addWidget(title)
         h.addStretch()
 
         self._theme_btn = IconButton(
-            "palette", size=t.icon_md, palette=self.palette, tooltip="切换主题 (Ctrl+T)"
+            "palette", size=t.icon_md, palette=self.palette, tooltip=tr("切换主题 (Ctrl+T)")
         )
+        self._theme_btn.setAccessibleName(tr("切换主题按钮"))
+        self._theme_btn.setAccessibleDescription(tr("切换主题 (Ctrl+T)"))
         self._theme_btn.clicked.connect(self._cycle_theme)
         h.addWidget(self._theme_btn)
 
         self._quick_add_btn = IconButton(
-            "plus", size=t.icon_md, palette=self.palette, tooltip="新增待办"
+            "plus", size=t.icon_md, palette=self.palette, tooltip=tr("新增待办")
         )
+        self._quick_add_btn.setAccessibleName(tr("新增待办按钮"))
+        self._quick_add_btn.setAccessibleDescription(tr("打开快速新增待办对话框"))
         self._quick_add_btn.clicked.connect(self._open_quick_add)
         h.addWidget(self._quick_add_btn)
 
         self._refresh_btn = IconButton(
-            "refresh", size=t.icon_md, palette=self.palette, tooltip="立即刷新 (Ctrl+R)"
+            "refresh", size=t.icon_md, palette=self.palette, tooltip=tr("立即刷新 (Ctrl+R)")
         )
+        self._refresh_btn.setAccessibleName(tr("立即刷新按钮"))
+        self._refresh_btn.setAccessibleDescription(tr("立即刷新数据 (Ctrl+R)"))
         self._refresh_btn.clicked.connect(self._on_refresh_clicked)
         h.addWidget(self._refresh_btn)
 
-        self._ai_btn = IconButton("brain", size=t.icon_md, palette=self.palette, tooltip="AI 助手")
-        self._ai_btn.clicked.connect(self._open_ai_assistant)
+        self._ai_btn = IconButton(
+            "brain", size=t.icon_md, palette=self.palette, tooltip=tr("AI 助手")
+        )
+        self._ai_btn.setAccessibleName(tr("AI 助手按钮"))
+        self._ai_btn.setAccessibleDescription(tr("打开 AI 助手对话框"))
+        self._ai_btn.clicked.connect(self._on_ai_btn_clicked)
         h.addWidget(self._ai_btn)
+        # LLM 可用状态 (None=未检测, True=可用, False=不可用)
+        self._llm_available: bool | None = None
 
         self._settings_btn = IconButton(
-            "settings", size=t.icon_md, palette=self.palette, tooltip="设置"
+            "settings", size=t.icon_md, palette=self.palette, tooltip=tr("设置")
         )
-        self._settings_btn.setAccessibleName("设置按钮")
+        self._settings_btn.setAccessibleName(tr("设置按钮"))
+        self._settings_btn.setAccessibleDescription(tr("打开设置对话框"))
         self._settings_btn.clicked.connect(self._open_settings)
         h.addWidget(self._settings_btn)
         return header
@@ -404,16 +469,27 @@ class MainWindow(QMainWindow):
         t = TOKENS
         wrap = QFrame()
         wrap.setObjectName("overview")
+        wrap.setAccessibleName(tr("总览指标区"))
+        wrap.setAccessibleDescription(tr("待办、逾期、今日、文件计数与数据源健康状态"))
         layout = QGridLayout(wrap)
         layout.setContentsMargins(t.sp_4, t.sp_1, t.sp_4, t.sp_2)
         layout.setHorizontalSpacing(t.sp_2)
         layout.setVerticalSpacing(t.sp_2)
 
         self._metric_open = QLabel("0")
+        self._metric_open.setAccessibleName(tr("待办计数"))
         self._metric_overdue = QLabel("0")
+        self._metric_overdue.setAccessibleName(tr("逾期计数"))
         self._metric_today = QLabel("0")
+        self._metric_today.setAccessibleName(tr("今日到期计数"))
         self._metric_files = QLabel("0")
-        self._health_label = QLabel("待刷新")
+        self._metric_files.setAccessibleName(tr("待处理文件计数"))
+        self._health_label = QLabel(tr("待刷新"))
+        self._health_label.setAccessibleName(tr("数据源健康状态"))
+
+        # Phase 4: 保存指标标题引用 + 源文本 key 供 retranslate_ui() 更新
+        # (源文本即 tr() 的入参, zh-CN 基准下原样返回)
+        self._metric_titles: dict[str, QLabel] = {}
 
         metrics = [
             ("待办", self._metric_open, self.palette.accent),
@@ -421,8 +497,8 @@ class MainWindow(QMainWindow):
             ("今日", self._metric_today, self.palette.yellow),
             ("文件", self._metric_files, self.palette.pink),
         ]
-        for col, (label, value, color) in enumerate(metrics):
-            layout.addWidget(self._make_metric(label, value, color), 0, col)
+        for col, (label_key, value, color) in enumerate(metrics):
+            layout.addWidget(self._make_metric(label_key, value, color), 0, col)
             layout.setColumnStretch(col, 1)
 
         health = self._make_metric("状态", self._health_label, self.palette.green)
@@ -431,20 +507,29 @@ class MainWindow(QMainWindow):
         return wrap
 
     def _make_metric(self, label: str, value_label: QLabel, color: str) -> QWidget:
-        """构造一个紧凑指标块。"""
+        """构造一个紧凑指标块。
+
+        Args:
+            label: 指标标题源文本 (中文, 会经 tr() 翻译)。
+            value_label: 指标值标签 (复用主窗口持有的引用)。
+            color: 指标值颜色。
+        """
         t = TOKENS
         p = self.palette
         frame = QFrame()
         frame.setObjectName("metric")
         frame.setMinimumHeight(52)
+        frame.setAccessibleName(label)
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(t.sp_2, t.sp_1, t.sp_2, t.sp_1)
         layout.setSpacing(0)
 
-        title = QLabel(label)
+        title = QLabel(tr(label))
         title.setStyleSheet(
             f"color: {p.text_faint}; font-size: {t.fs_xs}px; border: none; background: transparent;"
         )
+        # Phase 4: 保存引用供 retranslate_ui() 更新文本
+        self._metric_titles[label] = title
         value_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self._style_metric_value(value_label, color, large=True)
         value_label.setMinimumWidth(48)
@@ -467,34 +552,42 @@ class MainWindow(QMainWindow):
         t = TOKENS
         bar = QFrame()
         bar.setObjectName("toolbar")
+        bar.setAccessibleName(tr("工具条"))
+        bar.setAccessibleDescription(tr("搜索框、优先级筛选与排序方式"))
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(t.sp_4, t.sp_1, t.sp_4, t.sp_2)
         layout.setSpacing(t.sp_2)
 
         # 搜索框
         self._search = QLineEdit()
-        self._search.setPlaceholderText("搜索待办标题、内容、来源")
+        self._search.setPlaceholderText(tr("搜索待办标题、内容、来源"))
         self._search.setClearButtonEnabled(True)
+        self._search.setAccessibleName(tr("搜索框"))
+        self._search.setAccessibleDescription(tr("搜索待办标题、内容、来源"))
         self._search.textChanged.connect(self._on_search_changed)
         layout.addWidget(self._search, 1)
 
         # 优先级筛选
         self._pri_filter = QComboBox()
-        self._pri_filter.addItem("全部", "all")
-        self._pri_filter.addItem("高 优先级", "high")
-        self._pri_filter.addItem("中 优先级", "medium")
-        self._pri_filter.addItem("低 优先级", "low")
+        self._pri_filter.addItem(tr("全部"), "all")
+        self._pri_filter.addItem(tr("高 优先级"), "high")
+        self._pri_filter.addItem(tr("中 优先级"), "medium")
+        self._pri_filter.addItem(tr("低 优先级"), "low")
         self._pri_filter.currentIndexChanged.connect(self._on_filter_changed)
-        self._pri_filter.setToolTip("按优先级筛选")
+        self._pri_filter.setToolTip(tr("按优先级筛选"))
+        self._pri_filter.setAccessibleName(tr("优先级筛选下拉"))
+        self._pri_filter.setAccessibleDescription(tr("按优先级筛选待办: 全部/高/中/低"))
         layout.addWidget(self._pri_filter)
 
         # 排序
         self._sort = QComboBox()
-        self._sort.addItem("按优先级", "priority")
-        self._sort.addItem("按时间", "time")
-        self._sort.addItem("按截止", "due")
+        self._sort.addItem(tr("按优先级"), "priority")
+        self._sort.addItem(tr("按时间"), "time")
+        self._sort.addItem(tr("按截止"), "due")
         self._sort.currentIndexChanged.connect(self._on_sort_changed)
-        self._sort.setToolTip("排序方式")
+        self._sort.setToolTip(tr("排序方式"))
+        self._sort.setAccessibleName(tr("排序方式下拉"))
+        self._sort.setAccessibleDescription(tr("排序方式: 按优先级/时间/截止"))
         layout.addWidget(self._sort)
         return bar
 
@@ -503,15 +596,21 @@ class MainWindow(QMainWindow):
         t = TOKENS
         wrap = QFrame()
         wrap.setObjectName("tabwrap")
+        wrap.setAccessibleName(tr("标签栏容器"))
         layout = QHBoxLayout(wrap)
         layout.setContentsMargins(t.sp_4, 0, t.sp_4, 0)
         layout.setSpacing(0)
 
         self._tabbar = QTabBar()
         self._tabbar.setExpanding(False)
-        self._tabbar.addTab("待办")
-        self._tabbar.addTab("文件")
-        self._tabbar.addTab("会话")
+        self._tabbar.setAccessibleName(tr("主标签栏"))
+        self._tabbar.setAccessibleDescription(tr("待办、文件、会话三个主标签"))
+        self._tabbar.addTab(tr("待办"))
+        self._tabbar.addTab(tr("文件"))
+        self._tabbar.addTab(tr("会话"))
+        self._tabbar.setTabToolTip(0, tr("待办列表"))
+        self._tabbar.setTabToolTip(1, tr("文件列表"))
+        self._tabbar.setTabToolTip(2, tr("会话列表"))
         self._tabbar.currentChanged.connect(self._on_tab_changed)
         layout.addWidget(self._tabbar)
         layout.addStretch()
@@ -542,20 +641,27 @@ class MainWindow(QMainWindow):
         bar = QFrame()
         bar.setObjectName("statusbar")
         bar.setFixedHeight(TOKENS.h_md)
+        bar.setAccessibleName(tr("状态栏"))
+        bar.setAccessibleDescription(tr("待办计数、上次刷新时间与下次刷新倒计时"))
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(t.sp_4, 0, t.sp_4, 0)
         layout.setSpacing(t.sp_2)
 
         self._count_label = QLabel("●")
         self._count_label.setObjectName("dim")
+        self._count_label.setAccessibleName(tr("待办计数标签"))
         layout.addWidget(self._count_label)
 
         self._status_label = QLabel("")
         self._status_label.setObjectName("faint")
+        self._status_label.setAccessibleName(tr("状态消息标签"))
+        self._status_label.setAccessibleDescription(tr("上次刷新时间或当前状态消息"))
         layout.addWidget(self._status_label, 1)
 
         self._cd_label = QLabel("⏱")
         self._cd_label.setObjectName("dim")
+        self._cd_label.setAccessibleName(tr("倒计时标签"))
+        self._cd_label.setAccessibleDescription(tr("下次自动刷新倒计时"))
         layout.addWidget(self._cd_label)
         return bar
 
@@ -564,7 +670,11 @@ class MainWindow(QMainWindow):
     # ==================================================================
 
     def _install_shortcuts(self) -> None:
-        """注册全局快捷键。"""
+        """注册全局快捷键。
+
+        v4 新增 J/K/E/X vim 风格单条待办操作 (仅在待办 Tab + 搜索框未聚焦时生效,
+        避免与文本输入冲突)。
+        """
 
         def _seq(seq: str, handler: Callable[[], None]) -> None:
             sc = QShortcut(QKeySequence(seq), self)
@@ -578,6 +688,24 @@ class MainWindow(QMainWindow):
         _seq("Ctrl+3", lambda: self._tabbar.setCurrentIndex(self._TAB_SESSION))
         _seq("Ctrl+K", self._open_command_palette)  # v4: 命令面板
         _seq("Escape", self._clear_search)
+
+        # v4: vim 风格单条待办操作 (仅在待办 Tab + 搜索框未聚焦时)
+        def _todo_kb_active() -> bool:
+            """是否允许单字母待办快捷键 (避免与文本输入冲突)。"""
+            if self._tabbar.currentIndex() != self._TAB_TODO:
+                return False
+            # 搜索框/下拉/编辑框聚焦时不触发 (否则输入字母被吞)
+            focused = QApplication.focusWidget()
+            if focused is None:
+                return True
+            return not isinstance(
+                focused, (QLineEdit, QComboBox, QTextEdit, QPlainTextEdit)
+            )
+
+        _seq("J", lambda: self._renderer.move_focus(+1) if _todo_kb_active() else None)
+        _seq("K", lambda: self._renderer.move_focus(-1) if _todo_kb_active() else None)
+        _seq("E", lambda: self._renderer.act_on_focused("done") if _todo_kb_active() else None)
+        _seq("X", lambda: self._renderer.act_on_focused("dismiss") if _todo_kb_active() else None)
 
     def _open_command_palette(self) -> None:
         """v4: 打开命令面板 (⌘K)。命令列表定义在 command_palette.build_main_window_actions。"""
@@ -657,7 +785,9 @@ class MainWindow(QMainWindow):
         self._apply_theme()
         self._refresh_display()
         self.theme_changed.emit(self.theme_name.value)
-        self._toast_host.show(f"主题已切换: {self.theme_name.value}", severity="info")
+        self._toast_host.show(
+            tr("主题已切换: {theme}").format(theme=self.theme_name.value), severity="info"
+        )
 
     # ==================================================================
     # 事件处理
@@ -693,7 +823,7 @@ class MainWindow(QMainWindow):
         """用户点击刷新按钮。"""
         self._is_refreshing = True
         self._refresh_btn.setEnabled(False)
-        self._set_status("刷新中…", sticky=0)
+        self._set_status(tr("刷新中…"), sticky=0)
         self._update_overview()
         self.refresh_requested.emit()
 
@@ -702,7 +832,7 @@ class MainWindow(QMainWindow):
         if self._wechat_launching:
             return
         self._wechat_launching = True
-        self._set_status("正在启动微信…", sticky=3.0)
+        self._set_status(tr("正在启动微信…"), sticky=3.0)
 
         def _run() -> None:
             try:
@@ -714,10 +844,12 @@ class MainWindow(QMainWindow):
                     settings.wechat_companion,
                     progress=self._status_relay.forward,
                 )
-                self._status_relay.forward("微信已启动" if ok else "微信启动失败")
+                self._status_relay.forward(
+                    tr("微信已启动") if ok else tr("微信启动失败")
+                )
             except Exception:
                 log.exception("从 UI 启动微信失败")
-                self._status_relay.forward("微信启动失败")
+                self._status_relay.forward(tr("微信启动失败"))
             finally:
                 self._status_relay.forward_wechat_launch_finished()
 
@@ -767,24 +899,24 @@ class MainWindow(QMainWindow):
     def _overview_health(self) -> tuple[str, str]:
         """生成总览状态文案与颜色。"""
         if self._is_refreshing:
-            return "刷新中 · 正在读取与分析消息", self.palette.blue
+            return tr("刷新中 · 正在读取与分析消息"), self.palette.blue
         if self._wechat_offline:
-            return "微信未运行 · 当前展示历史数据", self.palette.yellow
+            return tr("微信未运行 · 当前展示历史数据"), self.palette.yellow
         result = self._last_result
         if result is not None:
             if result.skipped:
                 if "already in progress" in (result.error or ""):
-                    return "刷新中 · 上一轮仍在进行", self.palette.blue
-                return "已跳过 · 数据源暂不可用", self.palette.yellow
+                    return tr("刷新中 · 上一轮仍在进行"), self.palette.blue
+                return tr("已跳过 · 数据源暂不可用"), self.palette.yellow
             if result.error and not result.ok:
-                return f"刷新失败 · {self._short_error(result.error)}", self.palette.red
+                return tr("刷新失败 · {error}").format(error=self._short_error(result.error)), self.palette.red
             if result.error:
-                return f"已刷新 · {self._short_error(result.error)}", self.palette.yellow
+                return tr("已刷新 · {error}").format(error=self._short_error(result.error)), self.palette.yellow
             if result.finished_at:
-                return f"已刷新 · {format_relative(result.finished_at)}", self.palette.green
+                return tr("已刷新 · {time}").format(time=format_relative(result.finished_at)), self.palette.green
         if self._last_refresh_ts:
-            return f"已刷新 · {format_relative(self._last_refresh_ts)}", self.palette.green
-        return "待刷新 · 点击右上角刷新", self.palette.text_dim
+            return tr("已刷新 · {time}").format(time=format_relative(self._last_refresh_ts)), self.palette.green
+        return tr("待刷新 · 点击右上角刷新"), self.palette.text_dim
 
     @staticmethod
     def _short_error(text: str, max_len: int = 34) -> str:
@@ -811,7 +943,7 @@ class MainWindow(QMainWindow):
             self._toast_host.show(
                 message,
                 severity="info",
-                action_text="撤销",
+                action_text=tr("撤销"),
                 on_action=on_undo,  # type: ignore[arg-type]
             )
         except Exception:
@@ -832,6 +964,7 @@ class MainWindow(QMainWindow):
             on_refresh_clicked=self._on_refresh_clicked,
             on_launch_wechat=self._launch_wechat_from_ui,
             on_open_quick_add=self._open_quick_add,
+            on_reconnect=self._open_reconnect_wizard,
         )
         idx = self._stack.currentIndex()
         if idx == self._TAB_TODO:
@@ -844,7 +977,7 @@ class MainWindow(QMainWindow):
         # 更新状态栏计数
         try:
             open_n = self.repo.count_todos(status=TodoStatus.OPEN)
-            self._count_label.setText(f"● {open_n} 个待办")
+            self._count_label.setText(tr("● {n} 个待办").format(n=open_n))
             color = self.palette.red if open_n > 0 else self.palette.text_faint
             self._count_label.setStyleSheet(
                 f"color: {color}; font-size: {TOKENS.fs_sm}px; "
@@ -874,7 +1007,9 @@ class MainWindow(QMainWindow):
 
         # 左侧: 上次刷新时间
         if self._last_refresh_ts:
-            self._status_label.setText(f"上次刷新 {format_relative(self._last_refresh_ts)}")
+            self._status_label.setText(
+                tr("上次刷新 {time}").format(time=format_relative(self._last_refresh_ts))
+            )
         else:
             self._status_label.setText("")
 
@@ -893,9 +1028,9 @@ class MainWindow(QMainWindow):
         """打开 AI 助手对话框。"""
         if self._agent_engine is None:
             self._toast_host.show(
-                "AI 助手需要先配置模型。",
+                tr("AI 助手需要先配置模型。"),
                 severity="warning",
-                action_text="打开设置",
+                action_text=tr("打开设置"),
                 on_action=self._open_settings,
             )
             return
@@ -906,7 +1041,112 @@ class MainWindow(QMainWindow):
             dlg.exec()
         except Exception:
             log.exception("AI 助手对话框打开失败")
-            self._toast_host.show("AI 助手打开失败", severity="error")
+            self._toast_host.show(tr("AI 助手打开失败"), severity="error")
+
+    def _on_ai_btn_clicked(self) -> None:
+        """AI 助手按钮点击: LLM 不可用弹诊断对话框, 可用则打开 AI 助手。
+
+        实现说明: 不用 setEnabled(False) (会丢失 click 信号, 用户无法触发诊断),
+        而是保持 enabled, 在 click 槽里检测状态。
+        """
+        if self._llm_available is False:
+            # LLM 不可用 → 弹诊断对话框
+            self._open_llm_diagnostics()
+            return
+        # LLM 可用 (或未检测) → 正常打开 AI 助手
+        self._open_ai_assistant()
+
+    def _open_llm_diagnostics(self) -> None:
+        """打开 LLM 诊断对话框。"""
+        try:
+            from silo.core.config import load_settings
+            from silo.ui.dialogs.llm_diagnostics import LLMDiagnosticsDialog
+
+            try:
+                settings = load_settings()
+            except Exception:  # 配置加载失败用 None (诊断对话框兜底)
+                settings = None
+            dlg = LLMDiagnosticsDialog(settings=settings, parent=self)
+            dlg.exec()
+            # 诊断对话框关闭后重新检测 AI 按钮状态 (用户可能已修复)
+            self._update_ai_button_state()
+        except Exception:
+            log.exception("LLM 诊断对话框打开失败")
+            self._toast_host.show(tr("诊断对话框打开失败"), severity="error")
+
+    def _open_reconnect_wizard(self) -> None:
+        """打开数据源重连向导对话框。
+
+        从微信离线 banner 的"重连"按钮触发, 弹出 :class:`ReconnectWizard`
+        让用户检测健康状态并尝试一键修复。
+        """
+        try:
+            from silo.ui.dialogs.reconnect_wizard import ReconnectWizard
+
+            # 尝试拿到当前微信数据源实例 (从 scheduler 装配的 data_sources)
+            wechat_ds = None
+            try:
+                for ds in getattr(self.scheduler, "data_sources", []) or []:
+                    if getattr(ds, "meta", None) and ds.meta().id == "wechat":
+                        wechat_ds = ds
+                        break
+            except Exception:
+                log.debug("获取微信数据源实例失败", exc_info=True)
+
+            dlg = ReconnectWizard(data_source=wechat_ds, parent=self)
+            dlg.exec()
+            # 关闭后触发一次离线状态探测 + 刷新 (用户可能已修复)
+            self._refresh_offline_state()
+            self.refresh_requested.emit()
+        except Exception:
+            log.exception("重连向导打开失败")
+            self._toast_host.show(tr("重连向导打开失败"), severity="error")
+
+    def _update_ai_button_state(self) -> None:
+        """检测 LLM 可用性, 更新 AI 按钮状态 (后台线程, 非阻塞)。
+
+        - 可用: 按钮 enabled, tooltip="AI 助手"
+        - 不可用: 按钮 enabled (保持可点击以触发诊断),
+                  tooltip="AI 助手不可用 — 点击诊断", 图标变灰
+        - 检测中: 不改状态 (避免闪烁)
+
+        检测在后台线程跑 (2s 超时), 结果通过信号回主线程。
+        """
+        # 已有探测在跑 → 不重复启动
+        if self._llm_probe is not None and self._llm_probe.isRunning():
+            return
+        probe = _LLMProbe(self)
+        probe.finished_signal.connect(self._on_llm_probe_result)
+        self._llm_probe = probe
+        probe.start()
+
+    def _on_llm_probe_result(self, available: bool) -> None:
+        """LLM 探测完成槽 (主线程)。"""
+        self._set_llm_available(available)
+
+    def _on_llm_tick(self) -> None:
+        """LLM 状态轮询槽: 触发一次后台探测 (不阻塞主线程)。"""
+        self._update_ai_button_state()
+
+    def _set_llm_available(self, available: bool) -> None:
+        """更新 LLM 可用状态 + AI 按钮视觉态。
+
+        Args:
+            available: True=可用, False=不可用
+        """
+        if self._llm_available == available:
+            return
+        self._llm_available = available
+        if available:
+            self._ai_btn.setToolTip(tr("AI 助手"))
+            # 恢复默认色 (用 palette.text)
+            with contextlib.suppress(Exception):
+                self._ai_btn.update_color(self.palette.text)
+        else:
+            self._ai_btn.setToolTip(tr("AI 助手不可用 — 点击诊断"))
+            # 灰显 (用 palette.text_faint)
+            with contextlib.suppress(Exception):
+                self._ai_btn.update_color(self.palette.text_faint)
 
     def _open_quick_add(self) -> None:
         """打开快速新增待办对话框。"""
@@ -915,7 +1155,7 @@ class MainWindow(QMainWindow):
             return
         title, detail, due, priority = dlg.values()
         if not title:
-            self._toast_host.show("待办内容不能为空", severity="warning")
+            self._toast_host.show(tr("待办内容不能为空"), severity="warning")
             return
         try:
             from silo.core.quick_add import create_quick_todo
@@ -929,12 +1169,14 @@ class MainWindow(QMainWindow):
             )
             if result.added:
                 self._refresh_display()
-                self._toast_host.show(f"已新增: {result.title}", severity="success")
+                self._toast_host.show(
+                    tr("已新增: {title}").format(title=result.title), severity="success"
+                )
             else:
-                self._toast_host.show("待办已存在", severity="info")
+                self._toast_host.show(tr("待办已存在"), severity="info")
         except Exception:
             log.exception("快速新增待办失败")
-            self._toast_host.show("新增待办失败", severity="error")
+            self._toast_host.show(tr("新增待办失败"), severity="error")
 
     def _open_settings(self) -> None:
         """打开设置对话框。"""
@@ -959,10 +1201,10 @@ class MainWindow(QMainWindow):
                     self.palette = get_palette(self.theme_name)
                     self._apply_theme()
                     self._refresh_display()
-                    self._toast_host.show("设置已保存并即时生效", severity="success")
+                    self._toast_host.show(tr("设置已保存并即时生效"), severity="success")
         except Exception:
             log.exception("打开设置对话框失败")
-            self._toast_host.show("设置对话框打开失败", severity="error")
+            self._toast_host.show(tr("设置对话框打开失败"), severity="error")
 
     # ==================================================================
     # 刷新完成回调
@@ -971,7 +1213,7 @@ class MainWindow(QMainWindow):
     def _on_analysis_progress(self, done: int, total: int) -> None:
         """主线程槽: 分析进度 -> 状态栏显示 "分析中 done/total"。"""
         self._last_analysis = (done, total)
-        self._set_status(f"分析中 {done}/{total}", sticky=3.0)
+        self._set_status(tr("分析中 {done}/{total}").format(done=done, total=total), sticky=3.0)
 
     def _on_data_changed(self) -> None:
         """主线程槽: 待办/文件/会话变更后即时重绘。"""
@@ -987,24 +1229,159 @@ class MainWindow(QMainWindow):
         self._last_refresh_ts = time.time()
         self._refresh_display()
         if result.todos_added > 0:
-            self._set_status(f"✨ 新增 {result.todos_added} 个待办", sticky=3.0)
-            self._toast_host.show(f"新增 {result.todos_added} 个待办", severity="success")
+            self._set_status(
+                tr("✨ 新增 {n} 个待办").format(n=result.todos_added), sticky=3.0
+            )
+            self._toast_host.show(
+                tr("新增 {n} 个待办").format(n=result.todos_added), severity="success"
+            )
+            # 降级提示: LLM 不可用时, 待办由规则层提取, 提示用户
+            if self._llm_available is False:
+                self._set_status(tr("LLM 不可用, 已降级到规则层提取"), sticky=5.0)
+                self._toast_host.show(
+                    tr("AI 分析不可用, 已使用基础规则提取待办"),
+                    severity="info",
+                )
         elif result.skipped:
             if "already in progress" in (result.error or ""):
-                self._set_status("刷新仍在进行", sticky=2.0)
-                self._toast_host.show("上一轮刷新还没结束", severity="info")
+                self._set_status(tr("刷新仍在进行"), sticky=2.0)
+                self._toast_host.show(tr("上一轮刷新还没结束"), severity="info")
             else:
-                self._set_status("已跳过 · 数据源暂不可用", sticky=3.0)
-                self._toast_host.show("微信未运行, 当前展示历史数据", severity="warning")
+                self._set_status(tr("已跳过 · 数据源暂不可用"), sticky=3.0)
+                self._toast_host.show(
+                    tr("微信未运行, 当前展示历史数据"), severity="warning"
+                )
         elif result.error:
             if result.ok:
-                self._set_status("⚠ 已刷新, 但部分数据源异常", sticky=3.0)
+                self._set_status(tr("⚠ 已刷新, 但部分数据源异常"), sticky=3.0)
                 self._toast_host.show(self._short_error(result.error, 48), severity="warning")
             else:
-                self._set_status("⚠ 刷新失败", sticky=3.0)
+                self._set_status(tr("⚠ 刷新失败"), sticky=3.0)
                 self._toast_host.show(self._short_error(result.error, 48), severity="error")
         else:
-            self._set_status("✓ 已刷新", sticky=2.0)
+            self._set_status(tr("✓ 已刷新"), sticky=2.0)
+
+    # ==================================================================
+    # 语言热重载 (Phase 4)
+    # ==================================================================
+
+    def _on_config_changed(self, **_kwargs: object) -> None:
+        """配置变更事件槽: 检测 language 是否变化, 变化则热重载。
+
+        通过 ``EventType.CONFIG_CHANGED`` 订阅, 在主线程执行 (事件总线同步分发,
+        设置对话框本身在主线程 publish)。
+        """
+        try:
+            from silo.core.config import load_settings
+
+            new_lang = load_settings().language
+        except Exception:
+            log.debug("CONFIG_CHANGED: 读取 language 失败", exc_info=True)
+            return
+        if new_lang == self._current_language:
+            return
+        log.info("语言切换: %s -> %s, 触发热重载", self._current_language, new_lang)
+        self._current_language = new_lang
+        try:
+            from PySide6.QtWidgets import QApplication
+
+            from silo.ui.i18n import reload_translator
+
+            app = QApplication.instance()
+            if app is not None:
+                reload_translator(app, new_lang)
+        except Exception:
+            log.debug("reload_translator 失败", exc_info=True)
+        self.retranslate_ui()
+
+    def retranslate_ui(self) -> None:
+        """热重载: 切换语言后重新设置所有 UI 文本 (不重建控件)。
+
+        Qt 不支持运行时自动刷新已显示控件的文本, 必须手动 setText/setToolTip
+        每个用 tr() 包裹过的字符串。本方法集中处理主窗口所有静态文本,
+        动态文本 (列表卡片) 通过 ``_refresh_display()`` 重渲染更新。
+
+        线程安全: 必须在主线程调用 (Qt widget 操作限制)。
+        """
+        # 窗口标题
+        self.setWindowTitle(tr("思路 Silo"))
+
+        # 页面标题
+        if hasattr(self, "_page_title"):
+            self._page_title.setText(tr("思路 Silo"))
+
+        # 指标标题 (待办/逾期/今日/文件/状态)
+        for key, label in getattr(self, "_metric_titles", {}).items():
+            label.setText(tr(key))
+
+        # 按钮 tooltip + accessible 名
+        if hasattr(self, "_theme_btn"):
+            self._theme_btn.setToolTip(tr("切换主题 (Ctrl+T)"))
+        if hasattr(self, "_quick_add_btn"):
+            self._quick_add_btn.setToolTip(tr("新增待办"))
+        if hasattr(self, "_refresh_btn"):
+            self._refresh_btn.setToolTip(tr("立即刷新 (Ctrl+R)"))
+        if hasattr(self, "_ai_btn"):
+            # AI 按钮 tooltip 取决于 LLM 可用状态
+            if getattr(self, "_llm_available", None) is False:
+                self._ai_btn.setToolTip(tr("AI 助手不可用 — 点击诊断"))
+            else:
+                self._ai_btn.setToolTip(tr("AI 助手"))
+        if hasattr(self, "_settings_btn"):
+            self._settings_btn.setToolTip(tr("设置"))
+            self._settings_btn.setAccessibleName(tr("设置按钮"))
+
+        # 搜索框 placeholder
+        if hasattr(self, "_search"):
+            self._search.setPlaceholderText(tr("搜索待办标题、内容、来源"))
+
+        # 筛选下拉框 (保持当前选中项, 只更新 itemText)
+        if hasattr(self, "_pri_filter"):
+            pri_items = [tr("全部"), tr("高 优先级"), tr("中 优先级"), tr("低 优先级")]
+            cur_data = self._pri_filter.currentData()
+            for i, text in enumerate(pri_items):
+                if i < self._pri_filter.count():
+                    self._pri_filter.setItemText(i, text)
+            # 保持选中
+            if cur_data:
+                idx = self._pri_filter.findData(cur_data)
+                if idx >= 0:
+                    self._pri_filter.setCurrentIndex(idx)
+            self._pri_filter.setToolTip(tr("按优先级筛选"))
+
+        # 排序下拉框
+        if hasattr(self, "_sort"):
+            sort_items = [tr("按优先级"), tr("按时间"), tr("按截止")]
+            cur_data = self._sort.currentData()
+            for i, text in enumerate(sort_items):
+                if i < self._sort.count():
+                    self._sort.setItemText(i, text)
+            if cur_data:
+                idx = self._sort.findData(cur_data)
+                if idx >= 0:
+                    self._sort.setCurrentIndex(idx)
+            self._sort.setToolTip(tr("排序方式"))
+
+        # Tab 标题
+        if hasattr(self, "_tabbar"):
+            self._tabbar.setTabText(self._TAB_TODO, tr("待办"))
+            self._tabbar.setTabText(self._TAB_FILE, tr("文件"))
+            self._tabbar.setTabText(self._TAB_SESSION, tr("会话"))
+
+        # 触发列表重渲染 (更新卡片文本)
+        self._refresh_display()
+
+        # 托盘菜单重建 (如果有)
+        try:
+            from PySide6.QtWidgets import QApplication
+
+            app = QApplication.instance()
+            if app is not None:
+                tray = app.property("_tray")
+                if tray is not None and hasattr(tray, "retranslate_ui"):
+                    tray.retranslate_ui()
+        except Exception:
+            log.debug("托盘菜单重建失败", exc_info=True)
 
     # ==================================================================
     # 关闭事件
