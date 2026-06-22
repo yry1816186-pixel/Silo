@@ -26,7 +26,7 @@ import re
 FALLBACK_ACTION_RE = re.compile(
     r"(请|麻烦|记得|需要|务必|帮我|帮忙|安排|提交|上交|交一下|交|完成|处理|确认|回复|发送|发我|发给我|"
     r"上传|报名|缴费|开会|开个会|会议|准备|整理|更新|同步|交一下|看一下|看下|"
-    r"合并|修改|检查|审核|审批|归还|领取|转发|打卡|签到|签字|打印|带上|负责|"
+    r"合并|修改|检查|审核|审批|归还|领取|转发|打卡|签到|签字|打印|带上|负责|写个|写一份|"
     r"催|提醒|带|取|领|签|"
     r"submit|send|reply|confirm|finish|complete|review|merge|remind|upload|check|update|approve)",
     re.IGNORECASE,

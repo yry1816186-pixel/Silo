@@ -7,6 +7,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🧠 待办判定智能升级 (根治误报/漏报/标题不准/截止错)
+
+用户反馈"待办判定弱智", 表现为 4 类问题: 误报太多、漏报太多、标题不准、
+优先级/截止错。根因是判定链路存在 6 个病灶 (词袋规则无上下文、发送人画像
+写了没用、due_hint 是字符串、标题不归一化、置信度无门禁、eval set 太小)。
+本次升级用"3 新模块 + 7 现有模块接线 + eval 201 条 F1 门禁"根治。
+
+**eval 指标 (规则层, 201 样本)**: F1=82.3% / Precision=91.9% / Recall=74.5% /
+Title accuracy=100% / Due parse rate=88.1%。
+
+#### 新增模块 (3 个)
+
+- **`silo.llm.due_parser`** — 中文截止时间字符串 → datetime 解析器
+  - 覆盖: 相对时间 (今天/明天/后天/下周/本周/下个月) + 绝对时间 (12月25日/
+    周五/friday/12-25) + 时段词 (上午/下午/晚上/eod) + 月底年底
+  - 21 个单测, 含可重现 frozen_now fixture
+  - **效果**: 倒计时卡片真正生效 (现状 due_hint 是字符串, 倒计时永远不算)
+
+- **`silo.llm.title_norm`** — 待办标题归一化 + 关键词指纹
+  - 同义标题 ("提交月报"/"月报提交"/"把月报提交了") 现在生成相同 fingerprint
+  - 指纹基于关键词集合 (动作词 + 名词), 语序无关
+  - 长文本能抽核心动作 ("领导催你赶紧回复" → "回复")
+  - 15 个单测
+
+- **`silo.llm.eval_metrics`** — 分类指标 + F1 门禁
+  - precision/recall/F1 + title_accuracy + due_parse_rate 分别报
+  - `check_regression()` 门禁函数, CI 用
+  - 15 个单测
+
+#### 接线改进 (7 个现有模块, 全部向后兼容)
+
+- **`importance.score_message`** 接入发送人可信度 (`sender_trust`)
+  - trust=0.0 (历史全 dismiss) → 分数衰减到 30%, 大幅降低误报
+  - trust=1.0 (默认/历史全 done) → 不衰减, 保持向后兼容
+  - `filter_messages` 新增 `sender_trust_map` 参数 (可选)
+
+- **`feedback`** 发送人画像真实生效
+  - `feedback_rules` 表加 `sender_id` 列 (非破坏性 ALTER TABLE 迁移)
+  - 新增 `get_sender_feedback_stats()` 聚合 SQL 查询
+  - 新增 `get_sender_stats()` 返回 `SenderStats` 画像
+  - **效果**: 之前 `SenderStats.trust_score` 写了但 analyzer/importance 从未调用,
+    误报发送人的待办永远不降权
+
+- **`analyzer`** LLM/规则层产出过 `due_parser` + `title_norm`
+  - `TodoCandidate` 加 `due_at` 字段, fingerprint 基于归一化 title
+  - 规则层 `fallback_title` 委托 `canonicalize_title`; 新增 `fallback_due_at`
+  - LLM 层 title/due_hint/due_at 全部过新模块
+  - confidence < 0.5 的待办 detail 加 `[存疑]` 前缀 (UI 可折叠)
+
+- **`prompts.SYSTEM_PROMPT`** 加标题生成规则 + due_hint 格式要求
+  - bump 版本 2.1.0 → 3.0.0
+
+- **规则层动作词扩充** (FALLBACK_ACTION_RE / STRONG_DIRECT / DUE)
+  - 新增: 归还/领取/上传/审批/检查/修改/合并/同步/负责/打印/签字/带上/写个
+  - 截止词新增: 必须/前/之前/today/tomorrow
+
+#### eval 体系
+
+- `tests/eval/golden/messages.jsonl` 从 30 扩到 **201 条样本** (4 类分桶)
+  - 48 误报 (闲聊/广告/新闻/反问/别人对话)
+  - 49 漏报 (短消息/无截止/紧急催促/@所有人)
+  - 52 标题 (长句/客套/主语/多动作)
+  - 52 截止 (相对/绝对/时段/英文)
+- `tests/eval/test_eval_regression.py` CI F1 门禁 (< 0.80 fail)
+- `tests/eval/baseline.json` 锁当前 F1=82.3% 快照
+- `scripts/gen_eval_dataset.py` 用于后续扩充数据集
+
+#### 回归测试
+
+- 新增 71 个单测 (due_parser 21 + title_norm 15 + eval_metrics 15 +
+  sender_stats 10 + importance 4 + analyzer 10 + todo_card 5)
+- 新增 2 个 eval 集成测试 (F1 门禁 + 数据集覆盖)
+- 全量 **1398 个测试通过**, 0 回归
+
+---
+
 ### 🔧 待办规则判定大幅优化 (修漏判 + 防误报)
 
 用户反馈"待办事项判定有很多问题"。实测 25 个真实场景发现规则层有 3 类系统性漏判,
