@@ -15,7 +15,6 @@ import logging
 import os
 import shutil
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +22,8 @@ from silo.core.config import SiloSettings, load_settings_with_recovery
 from silo.core.repository import Repository
 from silo.datasources.registry import load_builtin_backends, registry
 from silo.llm.analyzer import Analyzer
-from silo.llm.provider import create_provider
-from silo.platform.paths import crash_flag_path, db_path
+from silo.llm.gateway import create_gateway
+from silo.platform.paths import db_path
 from silo.scheduler.engine import Scheduler
 
 log = logging.getLogger(__name__)
@@ -121,7 +120,7 @@ def assemble_components(
     # 分析器
     analyzer = Analyzer(
         settings.llm,
-        provider=create_provider(settings.llm),
+        provider=create_gateway(settings.llm),
         chat_threshold=settings.analysis.chat_analyze_threshold,
         msg_threshold=settings.analysis.msg_analyze_threshold,
         language=settings.language,
@@ -609,7 +608,7 @@ def _find_local_llm_executable(provider: object) -> Path | None:
 # v4: 崩溃恢复逻辑拆到 silo.app_crash, 这里 re-import 保持向后兼容。
 # 测试 (tests/unit/platform/test_crash_recovery.py) 和 app.py 内部都通过
 # ``from silo.app import _detect_crash_and_mark_running`` 引用, 故必须 re-export。
-from silo.app_crash import (  # noqa: F401
+from silo.app_crash import (  # noqa: F401, E402
     _clear_crash_flag,
     _detect_crash_and_mark_running,
     _open_logs_dir,
@@ -618,7 +617,6 @@ from silo.app_crash import (  # noqa: F401
     _show_crash_recovery_prompt,
     _write_sentinel_atomic,
 )
-
 
 
 def run_app(settings: SiloSettings | None = None) -> int:

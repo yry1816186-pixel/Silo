@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from silo.core.models import Priority, TodoStatus
+from silo.core.models import Priority, Todo, TodoStatus
 from silo.core.repository import Repository
 from silo.ui.i18n import tr
 from silo.ui.themes.manager import TOKENS, Palette, get_palette
@@ -79,6 +79,11 @@ class ListRenderer:
         renderer.render_todos(ctx, cb)
     """
 
+    # P1-6: 主列表分页 — 移除静默硬截断, 超量时尾部置"加载更多"按钮逐批追加。
+    _TODO_INITIAL_PAGE = 30  # 单组模式初始渲染数
+    _GROUP_INITIAL_PAGE = 15  # 分组模式 (priority + 有 overdue) 每组初始数, 保留高亮 UX
+    _TODO_MORE_PAGE = 30  # "加载更多"每次追加的条数
+
     def __init__(
         self,
         *,
@@ -102,6 +107,10 @@ class ListRenderer:
         self._last_palette: Palette = get_palette("midnight")
         # v4: 键盘导航焦点索引 (J/K 移动, E/X 操作); -1 = 无聚焦
         self._focused_idx: int = -1
+        # P1-6: 分页状态 (render_todos 时重置; load_more 时追加)
+        self._todo_sections: list[tuple[str, str, list[Todo]]] = []
+        self._section_shown: list[int] = []
+        self._last_todo_ctx: RenderContext | None = None
 
     # ------------------------------------------------------------------
     # 三个 tab 的公开入口
@@ -244,27 +253,80 @@ class ListRenderer:
                 )
             return
 
-        # 把"逾期/紧迫"单独分组提示
+        # P1-6: 分节 + 分页渲染 (移除静默硬截断, 超量尾部置"加载更多"按钮)
         overdue = [t for t in todos if t.is_overdue]
         if overdue and ctx.sort_order == "priority":
-            self._add_section(
-                ctx.palette, tr("逾期 / 紧急"), icon="alert-triangle", count=len(overdue)
-            )
-            for td in overdue[:15]:
-                if td in todos:
-                    self._add_todo_card(ctx, td)
             rest = [t for t in todos if not t.is_overdue]
+            sections: list[tuple[str, str, list[Todo]]] = [
+                (tr("逾期 / 紧急"), "alert-triangle", overdue)
+            ]
             if rest:
                 # Bug 修复: 微信离线时标注'历史', 让用户清楚这不是实时数据
-                label = tr("历史待办") if ctx.wechat_offline else tr("其他待办")
-                self._add_section(ctx.palette, label, icon="list-checks", count=len(rest))
-                for td in rest[:15]:
-                    self._add_todo_card(ctx, td)
+                rest_label = tr("历史待办") if ctx.wechat_offline else tr("其他待办")
+                sections.append((rest_label, "list-checks", rest))
+            initial_page = self._GROUP_INITIAL_PAGE
         else:
             label = tr("历史待办") if ctx.wechat_offline else tr("待办任务")
-            self._add_section(ctx.palette, label, icon="list-checks", count=len(todos))
-            for td in todos[:30]:
-                self._add_todo_card(ctx, td)
+            sections = [(label, "list-checks", todos)]
+            initial_page = self._TODO_INITIAL_PAGE
+
+        # 缓存分页上下文, 供"加载更多"追加; 重置每节已渲染计数
+        self._last_todo_ctx = ctx
+        self._todo_sections = sections
+        self._section_shown = [0] * len(sections)
+        for i in range(len(sections)):
+            self._render_todo_section(i, initial_page, append_header=True)
+
+    def _render_todo_section(
+        self, section_idx: int, count: int, *, append_header: bool
+    ) -> None:
+        """P1-6: 渲染某一分节的下一批卡片 (初始或"加载更多"追加)。
+
+        ``append_header=True`` 时先加 SectionHeader (首次渲染); 追加时不重复加。
+        超量时在本节末尾置"加载更多"按钮 (objectName 标记节序号, 供点击时定位)。
+        """
+        if self._last_todo_ctx is None:
+            return
+        ctx = self._last_todo_ctx
+        title, icon, items = self._todo_sections[section_idx]
+        start = self._section_shown[section_idx]
+        end = min(start + count, len(items))
+        if append_header:
+            self._add_section(ctx.palette, title, icon=icon, count=len(items))
+        for td in items[start:end]:
+            self._add_todo_card(ctx, td)
+        self._section_shown[section_idx] = end
+        remaining = len(items) - end
+        if remaining > 0:
+            self._add_load_more_button(section_idx, remaining)
+
+    def _add_load_more_button(self, section_idx: int, remaining: int) -> None:
+        """在本节末尾置"加载更多"按钮 (显示剩余条数, 点击追加下一批)。"""
+        btn = QPushButton(tr("加载更多 (还有 {n} 项)").format(n=remaining))
+        btn.setObjectName(f"load_more_{section_idx}")
+        btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        btn.setAccessibleName(tr("加载更多待办 (剩余 {n} 项)").format(n=remaining))
+        btn.clicked.connect(lambda checked=False, idx=section_idx: self._on_load_more(idx))
+        self._add_widget_to_list(btn)
+
+    def _on_load_more(self, section_idx: int) -> None:
+        """点击"加载更多": 移除本节旧按钮, 追加下一批卡片 (可能再置新按钮)。"""
+        self._remove_load_more_button(section_idx)
+        self._render_todo_section(section_idx, self._TODO_MORE_PAGE, append_header=False)
+
+    def _remove_load_more_button(self, section_idx: int) -> None:
+        """从 layout 中移除指定节的"加载更多"按钮 (追加前清理, 避免重复按钮)。"""
+        layout = self._current_content_layout()
+        target = f"load_more_{section_idx}"
+        for i in range(layout.count()):
+            item = layout.itemAt(i)
+            widget = item.widget() if item is not None else None
+            if isinstance(widget, QPushButton) and widget.objectName() == target:
+                layout.takeAt(i)
+                widget.setParent(None)
+                widget.deleteLater()
+                return
 
     def render_files(self, ctx: RenderContext, cb: RenderCallbacks) -> None:
         self._clear_list()
@@ -358,7 +420,7 @@ class ListRenderer:
     # 卡片 / 行构造
     # ------------------------------------------------------------------
 
-    def _add_todo_card(self, ctx: RenderContext, td: TodoCard) -> None:  # type: ignore[no-untyped-def]
+    def _add_todo_card(self, ctx: RenderContext, td: Todo) -> None:
         card = TodoCard(td, ctx.palette)
         # Bug 修复: 微信离线时灰显历史卡片 (透明度降到 55%)
         if ctx.wechat_offline:

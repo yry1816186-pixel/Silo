@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 
 from silo import __version__
+from silo.ui.i18n import tr
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -16,11 +17,11 @@ def cmd_status(args: argparse.Namespace) -> int:
     from silo.platform.paths import app_data_dir, db_path
 
     print("=" * 40)
-    print(" 思路 Silo 状态")
+    print(tr(" 思路 Silo 状态"))
     print("=" * 40)
-    print(f"版本:        {__version__}")
-    print(f"数据目录:    {app_data_dir()}")
-    print(f"数据库:      {db_path()}")
+    print(tr("版本:        {version}").format(version=__version__))
+    print(tr("数据目录:    {path}").format(path=app_data_dir()))
+    print(tr("数据库:      {path}").format(path=db_path()))
 
     try:
         from silo.core.repository import Repository
@@ -41,19 +42,19 @@ def cmd_status(args: argparse.Namespace) -> int:
         last_str = (
             datetime.fromtimestamp(last_success).strftime("%Y-%m-%d %H:%M:%S")
             if last_success
-            else "(从未)"
+            else tr("(从未)")
         )
-        print(f"刷新次数:    {refresh_count}")
-        print(f"上次成功:    {last_str}")
-        print(f"待办:        {todos_open} open")
-        print(f"待处理文件:  {files_pending}")
+        print(tr("刷新次数:    {count}").format(count=refresh_count))
+        print(tr("上次成功:    {time}").format(time=last_str))
+        print(tr("待办:        {count} open").format(count=todos_open))
+        print(tr("待处理文件:  {count}").format(count=files_pending))
         if last_error:
             if "目标进程未运行, 跳过" in str(last_error):
-                print(f"数据源提示:  {str(last_error)[:80]}")
+                print(tr("数据源提示:  {msg}").format(msg=str(last_error)[:80]))
             else:
-                print(f"上次错误:    {str(last_error)[:80]}")
+                print(tr("上次错误:    {msg}").format(msg=str(last_error)[:80]))
         elif last_warning:
-            print(f"数据源提示:  {str(last_warning)[:80]}")
+            print(tr("数据源提示:  {msg}").format(msg=str(last_warning)[:80]))
     except Exception:
-        print("(数据库未初始化)")
+        print(tr("(数据库未初始化)"))
     return 0

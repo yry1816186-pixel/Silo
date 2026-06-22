@@ -10,6 +10,7 @@ import argparse
 import sys
 
 from silo.cli._common import _print_banner
+from silo.ui.i18n import tr
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -34,18 +35,18 @@ def cmd_init(args: argparse.Namespace) -> int:
 
             new_settings = wizard.build_settings(base)
             save_settings(new_settings)
-            print("✓ 配置已保存, 即将启动 Silo...")
+            print(tr("✓ 配置已保存, 即将启动 Silo..."))
             return 0
-        print("已取消初始化")
+        print(tr("已取消初始化"))
         return 1
     except Exception as e:
         # 无 GUI 环境: 文本兜底
-        print(f"\n(GUI 向导不可用: {e})", file=sys.stderr)
-        print("请在桌面环境运行 `silo` 启动向导, 或手动编辑配置:", file=sys.stderr)
+        print(tr("\n(GUI 向导不可用: {error})").format(error=e), file=sys.stderr)
+        print(tr("请在桌面环境运行 `silo` 启动向导, 或手动编辑配置:"), file=sys.stderr)
         from silo.platform.paths import config_path
 
         print(f"  {config_path()}", file=sys.stderr)
-        print("\n最小配置示例:", file=sys.stderr)
+        print(tr("\n最小配置示例:"), file=sys.stderr)
         print(
             "  [llm]\n"
             '  provider = "ollama"\n'

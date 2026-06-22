@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from silo.core.models import Todo
+from silo.ui.i18n import tr
 from silo.ui.themes.manager import TOKENS, get_palette
 from silo.ui.widgets.common import EmptyState, Skeleton
 from silo.ui.widgets.fmt import format_short_time
@@ -86,7 +87,7 @@ class ContextViewerDialog(QDialog):
                 if hasattr(win, "palette"):
                     self._palette = win.palette  # type: ignore[assignment]
 
-        self.setWindowTitle(f"原文上下文 — {todo.title[:30]}")
+        self.setWindowTitle(tr("原文上下文 — {title}").format(title=todo.title[:30]))
         self.setMinimumSize(520, 600)
         self.resize(560, 680)
         self._build_ui()
@@ -124,8 +125,8 @@ class ContextViewerDialog(QDialog):
 
         meta_parts: list[str] = []
         if self._todo.source_chat:
-            meta_parts.append(f"来源: {self._todo.source_chat}")
-        meta_parts.append(f"优先级: {self._todo.priority.label_zh}")
+            meta_parts.append(tr("来源: {source}").format(source=self._todo.source_chat))
+        meta_parts.append(tr("优先级: {priority}").format(priority=self._todo.priority.label_zh))
         if self._todo.source_msg_ts:
             meta_parts.append(
                 datetime.fromtimestamp(self._todo.source_msg_ts).strftime("%m-%d %H:%M")
@@ -158,18 +159,18 @@ class ContextViewerDialog(QDialog):
         bl.setContentsMargins(t.sp_4, t.sp_2, t.sp_4, t.sp_2)
         bl.setSpacing(t.sp_2)
 
-        hint = QLabel("↑↓ 滚动查看 · 高亮的是触发该待办的消息")
+        hint = QLabel(tr("↑↓ 滚动查看 · 高亮的是触发该待办的消息"))
         hint.setObjectName("faint")
         bl.addWidget(hint)
         bl.addStretch()
 
-        copy_btn = QPushButton("📋 复制全部")
+        copy_btn = QPushButton(tr("📋 复制全部"))
         copy_btn.setObjectName("ghost")
         copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         copy_btn.clicked.connect(self._copy_all)
         bl.addWidget(copy_btn)
 
-        close_btn = QPushButton("关闭")
+        close_btn = QPushButton(tr("关闭"))
         close_btn.setObjectName("primary")
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.clicked.connect(self.accept)
@@ -214,8 +215,8 @@ class ContextViewerDialog(QDialog):
         if _is_manual_source(todo.source_wxid):
             self._show_empty(
                 "✍️",
-                "手动添加的待办",
-                "这条待办是你手动添加的, 没有关联的聊天原文。",
+                tr("手动添加的待办"),
+                tr("这条待办是你手动添加的, 没有关联的聊天原文。"),
             )
             return
 
@@ -223,8 +224,8 @@ class ContextViewerDialog(QDialog):
         if not todo.source_wxid or not todo.source_msg_ts:
             self._show_empty(
                 "📭",
-                "无关联消息",
-                "该待办没有关联原始消息, 无法查看上下文。",
+                tr("无关联消息"),
+                tr("该待办没有关联原始消息, 无法查看上下文。"),
             )
             return
 
@@ -238,8 +239,8 @@ class ContextViewerDialog(QDialog):
         if not sources:
             self._show_empty(
                 "🔌",
-                "未配置数据源",
-                "没有可用的数据源。请在设置里配置微信或手动导入后刷新。",
+                tr("未配置数据源"),
+                tr("没有可用的数据源。请在设置里配置微信或手动导入后刷新。"),
             )
             return
 
@@ -270,10 +271,10 @@ class ContextViewerDialog(QDialog):
                 failures.append(f"{ds_name}: {e}")
 
         # 所有数据源都查不到 → 给用户可诊断的提示
-        hint = "可能消息已超过保留期限, 或会话 ID 不匹配。"
+        hint = tr("可能消息已超过保留期限, 或会话 ID 不匹配。")
         if failures:
-            hint += f"\n\n诊断: {'; '.join(failures[:2])}"
-        self._show_empty("🗂️", "未找到原文", hint)
+            hint += tr("\n\n诊断: {diag}").format(diag="; ".join(failures[:2]))
+        self._show_empty("🗂️", tr("未找到原文"), hint)
 
     # ------------------------------------------------------------------
     # 渲染

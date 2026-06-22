@@ -10,12 +10,14 @@ import argparse
 import sys
 from typing import Any
 
+from silo.ui.i18n import tr
+
 
 def cmd_config(args: argparse.Namespace) -> int:
     """``silo config <get|set|list|path>`` — 配置管理。"""
     sub = getattr(args, "config_cmd", None)
     if sub is None:
-        print("用法: silo config {get|set|list|path}", file=sys.stderr)
+        print(tr("用法: silo config {get|set|list|path}"), file=sys.stderr)
         return 1
 
     from silo.platform.paths import config_path
@@ -29,27 +31,27 @@ def cmd_config(args: argparse.Namespace) -> int:
     if sub == "list":
         settings = load_settings()
         for k, v in iter_flat(settings):
-            print(f"{k} = {v}")
+            print(tr("{k} = {v}").format(k=k, v=v))
         return 0
 
     if sub == "get":
         key = getattr(args, "key", None)
         if not key:
-            print("✗ 缺少 key", file=sys.stderr)
+            print(tr("✗ 缺少 key"), file=sys.stderr)
             return 1
         settings = load_settings()
         for k, v in iter_flat(settings):
             if k == key:
                 print(v)
                 return 0
-        print(f"✗ 未找到配置项: {key}", file=sys.stderr)
+        print(tr("✗ 未找到配置项: {key}").format(key=key), file=sys.stderr)
         return 1
 
     if sub == "set":
         key = getattr(args, "key", None)
         value = getattr(args, "value", None)
         if not key or value is None:
-            print("✗ 用法: silo config set <key> <value>", file=sys.stderr)
+            print(tr("✗ 用法: silo config set <key> <value>"), file=sys.stderr)
             return 1
         from silo.core.config import SiloSettings, save_settings
 
@@ -59,11 +61,11 @@ def cmd_config(args: argparse.Namespace) -> int:
         cur: object = obj
         for p in parts[:-1]:
             if not isinstance(cur, dict) or p not in cur:
-                print(f"✗ 无效路径: {key}", file=sys.stderr)
+                print(tr("✗ 无效路径: {key}").format(key=key), file=sys.stderr)
                 return 1
             cur = cur[p]
         if not isinstance(cur, dict) or parts[-1] not in cur:
-            print(f"✗ 无效路径: {key}", file=sys.stderr)
+            print(tr("✗ 无效路径: {key}").format(key=key), file=sys.stderr)
             return 1
         # 类型自动转换
         old = cur[parts[-1]]
@@ -83,11 +85,11 @@ def cmd_config(args: argparse.Namespace) -> int:
         try:
             new_settings = SiloSettings(**obj)
         except Exception as e:
-            print(f"✗ 配置校验失败: {e}", file=sys.stderr)
+            print(tr("✗ 配置校验失败: {error}").format(error=e), file=sys.stderr)
             return 1
         save_settings(new_settings)
-        print(f"✓ {key} = {new}")
+        print(tr("✓ {key} = {value}").format(key=key, value=new))
         return 0
 
-    print(f"未知子命令: {sub}", file=sys.stderr)
+    print(tr("未知子命令: {sub}").format(sub=sub), file=sys.stderr)
     return 1

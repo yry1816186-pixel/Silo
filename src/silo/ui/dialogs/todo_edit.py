@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from silo.core.models import Priority, Todo
+from silo.ui.i18n import tr
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ class TodoEditDialog(QDialog):
     def __init__(self, todo: Todo, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._todo = todo
-        self.setWindowTitle("编辑待办")
+        self.setWindowTitle(tr("编辑待办"))
         self.setMinimumWidth(380)
         self._build_ui()
 
@@ -58,33 +59,37 @@ class TodoEditDialog(QDialog):
         layout = QVBoxLayout(self)
 
         # 标题 (只读 id 提示)
-        hint = QLabel(f"ID: {self._todo.id}  ·  来源: {self._todo.source_chat or '(手动)'}")
+        hint = QLabel(
+            tr("ID: {id}  ·  来源: {source}").format(
+                id=self._todo.id, source=self._todo.source_chat or tr("(手动)")
+            )
+        )
         hint.setStyleSheet("color: gray; font-size: 11px;")
         layout.addWidget(hint)
 
         form = QFormLayout()
 
         self._title_edit = QLineEdit(self._todo.title)
-        self._title_edit.setPlaceholderText("待办标题 (必填)")
-        form.addRow("标题:", self._title_edit)
+        self._title_edit.setPlaceholderText(tr("待办标题 (必填)"))
+        form.addRow(tr("标题:"), self._title_edit)
 
         self._detail_edit = QTextEdit(self._todo.detail or "")
-        self._detail_edit.setPlaceholderText("详情 (可选)")
+        self._detail_edit.setPlaceholderText(tr("详情 (可选)"))
         self._detail_edit.setMaximumHeight(100)
-        form.addRow("详情:", self._detail_edit)
+        form.addRow(tr("详情:"), self._detail_edit)
 
         self._priority_combo = QComboBox()
-        self._priority_combo.addItem("高", Priority.HIGH)
-        self._priority_combo.addItem("中", Priority.MEDIUM)
-        self._priority_combo.addItem("低", Priority.LOW)
+        self._priority_combo.addItem(tr("高"), Priority.HIGH)
+        self._priority_combo.addItem(tr("中"), Priority.MEDIUM)
+        self._priority_combo.addItem(tr("低"), Priority.LOW)
         # 回填当前优先级
         idx = {Priority.HIGH: 0, Priority.MEDIUM: 1, Priority.LOW: 2}.get(self._todo.priority, 1)
         self._priority_combo.setCurrentIndex(idx)
-        form.addRow("优先级:", self._priority_combo)
+        form.addRow(tr("优先级:"), self._priority_combo)
 
         self._due_edit = QLineEdit(self._todo.due_hint or "")
-        self._due_edit.setPlaceholderText("如 '明天下午3点' / '周五 10:00' (可选)")
-        form.addRow("截止时间:", self._due_edit)
+        self._due_edit.setPlaceholderText(tr("如 '明天下午3点' / '周五 10:00' (可选)"))
+        form.addRow(tr("截止时间:"), self._due_edit)
 
         layout.addLayout(form)
 
@@ -92,8 +97,8 @@ class TodoEditDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("保存")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("保存"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("取消"))
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

@@ -32,6 +32,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from silo.ui.i18n import tr
+
 if TYPE_CHECKING:
     from silo.agent.engine import AgentEngine, AgentResponse
 
@@ -40,10 +42,10 @@ log = logging.getLogger(__name__)
 
 # 快捷问题
 _QUICK_QUESTIONS = [
-    "今天有哪些必须处理的事?",
-    "最近谁发了文件?",
-    "本周有哪些截止事项?",
-    "帮我找保研相关消息",
+    tr("今天有哪些必须处理的事?"),
+    tr("最近谁发了文件?"),
+    tr("本周有哪些截止事项?"),
+    tr("帮我找保研相关消息"),
 ]
 
 
@@ -113,7 +115,7 @@ class AIAssistantDialog(QDialog):
         # Phase 4 Task 20: 工具调用步骤累积 (供渲染卡片)
         self._tool_steps: list[dict] = []
 
-        self.setWindowTitle("AI 助手")
+        self.setWindowTitle(tr("AI 助手"))
         self.setMinimumSize(600, 640)
         self.resize(640, 720)
 
@@ -135,21 +137,21 @@ class AIAssistantDialog(QDialog):
         h_layout.setContentsMargins(16, 10, 12, 10)
         h_layout.setSpacing(8)
 
-        title = QLabel("AI 助手")
+        title = QLabel(tr("AI 助手"))
         title.setStyleSheet(
             "font-size: 15px; font-weight: 600; border: none; background: transparent;"
         )
         h_layout.addWidget(title)
 
-        subtitle = QLabel("消息 · 文件 · 待办")
+        subtitle = QLabel(tr("消息 · 文件 · 待办"))
         subtitle.setObjectName("faint")
         h_layout.addWidget(subtitle)
         h_layout.addStretch()
 
-        self._clear_btn = QPushButton("清空")
+        self._clear_btn = QPushButton(tr("清空"))
         self._clear_btn.setObjectName("ghost")
         self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._clear_btn.setToolTip("清空当前对话")
+        self._clear_btn.setToolTip(tr("清空当前对话"))
         self._clear_btn.clicked.connect(self._clear_chat)
         h_layout.addWidget(self._clear_btn)
         layout.addWidget(header)
@@ -180,7 +182,7 @@ class AIAssistantDialog(QDialog):
         input_layout.setSpacing(6)
 
         self._input = _InputEdit()
-        self._input.setPlaceholderText("询问消息、文件或待办")
+        self._input.setPlaceholderText(tr("询问消息、文件或待办"))
         self._input.setFixedHeight(64)
         self._input.send_requested.connect(self._on_send)
         input_layout.addWidget(self._input)
@@ -189,7 +191,7 @@ class AIAssistantDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.setContentsMargins(0, 0, 0, 0)
         btn_row.addStretch()
-        self._send_btn = QPushButton("发送")
+        self._send_btn = QPushButton(tr("发送"))
         self._send_btn.setObjectName("primary")
         self._send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._send_btn.setFixedWidth(96)
@@ -202,7 +204,7 @@ class AIAssistantDialog(QDialog):
 
     def _add_welcome_card(self) -> None:
         """欢迎卡片 + 快捷问题。"""
-        bubble = self._make_ai_container("可以直接问:")
+        bubble = self._make_ai_container(tr("可以直接问:"))
         self._chat_layout.insertWidget(self._chat_layout.count() - 1, bubble)
 
         # 快捷问题 chips
@@ -298,7 +300,7 @@ class AIAssistantDialog(QDialog):
         # 复制按钮 (右下角小按钮)
         copy_row = QHBoxLayout()
         copy_row.addStretch()
-        copy_btn = QPushButton("复制")
+        copy_btn = QPushButton(tr("复制"))
         copy_btn.setObjectName("ghost")
         copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         copy_btn.setStyleSheet(
@@ -326,7 +328,7 @@ class AIAssistantDialog(QDialog):
         elif "snippet" in source:
             label_text = str(source["snippet"])[:20]
         else:
-            label_text = f"来源 {idx + 1}"
+            label_text = tr("来源 {idx}").format(idx=idx + 1)
         if not label_text.strip():
             return None
         chip = QPushButton(label_text)
@@ -348,7 +350,7 @@ class AIAssistantDialog(QDialog):
             v = source.get(k)
             if v:
                 parts.append(f"{k}: {v}")
-        return "\n".join(parts[:4]) if parts else "来源"
+        return "\n".join(parts[:4]) if parts else tr("来源")
 
     def _make_bubble(self, text: str, *, align_right: bool, role: str) -> QWidget:
         """用户气泡 (右对齐)。"""
@@ -384,10 +386,10 @@ class AIAssistantDialog(QDialog):
         def _label_for(s: dict) -> str:
             kind = s.get("kind")
             if kind == "todo":
-                return s.get("title") or s.get("source_chat") or "待办"
+                return s.get("title") or s.get("source_chat") or tr("待办")
             if kind == "file":
-                return s.get("title") or s.get("name") or s.get("chat") or "文件"
-            return s.get("chat") or s.get("sender") or "消息"
+                return s.get("title") or s.get("name") or s.get("chat") or tr("文件")
+            return s.get("chat") or s.get("sender") or tr("消息")
 
         labels: list[str] = []
         seen: set[str] = set()
@@ -398,7 +400,7 @@ class AIAssistantDialog(QDialog):
                 labels.append(lab)
         text = " · ".join(labels[:4])
         if len(labels) > 4:
-            text += f" 等 {len(labels)} 项"
+            text += tr(" 等 {n} 项").format(n=len(labels))
         return text
 
     # ==================================================================
@@ -419,10 +421,10 @@ class AIAssistantDialog(QDialog):
         self._add_user_bubble(text)
         self._input.clear()
         self._send_btn.setEnabled(False)
-        self._send_btn.setText("处理中")
+        self._send_btn.setText(tr("处理中"))
 
         self._pending_user_msg = text
-        _, thinking_label = self._add_ai_bubble("正在查找相关信息")
+        _, thinking_label = self._add_ai_bubble(tr("正在查找相关信息"))
         self._thinking_label = thinking_label
 
         self._relay = _AgentRelay()
@@ -491,12 +493,12 @@ class AIAssistantDialog(QDialog):
                 from silo.ui.widgets.fmt import format_relative  # noqa: F401
 
                 tool_labels = {
-                    "search_messages": "🔍 搜索消息",
-                    "search_files": "📎 查找文件",
-                    "list_todos": "📋 查看待办",
-                    "get_message_context": "💬 获取上下文",
+                    "search_messages": tr("🔍 搜索消息"),
+                    "search_files": tr("📎 查找文件"),
+                    "list_todos": tr("📋 查看待办"),
+                    "get_message_context": tr("💬 获取上下文"),
                 }
-                label.setText(tool_labels.get(name, f"🔧 调用 {name}"))
+                label.setText(tool_labels.get(name, tr("🔧 调用 {name}").format(name=name)))
             except RuntimeError:
                 self._thinking_label = None
 
@@ -520,7 +522,7 @@ class AIAssistantDialog(QDialog):
     def _on_agent_error(self, err: str) -> None:
         self._remove_last_ai_bubble()
         self._thinking_label = None
-        self._add_ai_bubble(f"出错了: {err}")
+        self._add_ai_bubble(tr("出错了: {error}").format(error=err))
         self._reset_input()
 
     def _remove_last_ai_bubble(self) -> None:
@@ -532,7 +534,7 @@ class AIAssistantDialog(QDialog):
 
     def _reset_input(self) -> None:
         self._send_btn.setEnabled(True)
-        self._send_btn.setText("发送")
+        self._send_btn.setText(tr("发送"))
         self._input.setFocus()
         self._thread = None
 

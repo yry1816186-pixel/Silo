@@ -12,13 +12,18 @@ app.py 通过 re-import 暴露这些函数, 保持向后兼容。
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from silo.platform.paths import crash_flag_path
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QWidget
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +47,7 @@ def _pid_alive(pid: int) -> bool:
             import ctypes
 
             kernel32 = ctypes.windll.kernel32
-            SYNCHRONIZE = 0x00100000
+            SYNCHRONIZE = 0x00100000  # noqa: N806
             handle = kernel32.OpenProcess(SYNCHRONIZE, False, pid)
             if handle:
                 kernel32.CloseHandle(handle)
@@ -50,7 +55,7 @@ def _pid_alive(pid: int) -> bool:
             return False
         except Exception:
             return False
-    try:
+    try:  # type: ignore[unreachable]  # 跨平台: win32 分支已 return, 此为 POSIX 分支
         os.kill(pid, 0)
         return True
     except (OSError, ProcessLookupError):
@@ -67,8 +72,8 @@ def _parse_sentinel_pid(flag: Path) -> int | None:
         content = flag.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
-    for line in content.splitlines():
-        line = line.strip()
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
         if line.startswith("pid="):
             raw = line[4:].strip()
             try:
@@ -97,13 +102,11 @@ def _write_sentinel_atomic(flag: Path, content: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(content)
-        os.replace(tmp_path, flag)
+        Path(tmp_path).replace(flag)
     except OSError:
         # 清理临时文件
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):
+            Path(tmp_path).unlink()
         raise
 
 
@@ -175,7 +178,7 @@ def _clear_crash_flag() -> None:
         log.debug("清除崩溃哨兵文件失败 (非致命)", exc_info=True)
 
 
-def _show_crash_recovery_prompt(window: object) -> None:
+def _show_crash_recovery_prompt(window: QWidget | None) -> None:
     """启动后弹对话框提示"上次异常退出"。
 
     用 QMessageBox (轻量, 不依赖 ToastHost 已就绪), 给两个按钮:
@@ -195,7 +198,7 @@ def _show_crash_recovery_prompt(window: object) -> None:
             log.info("测试 / headless 环境, 跳过崩溃恢复对话框")
             return
 
-        msg = QMessageBox(window)  # type: ignore[arg-type]
+        msg = QMessageBox(window)
         msg.setIcon(QMessageBox.Icon.Warning)
         msg.setWindowTitle(tr("上次异常退出"))
         msg.setText(tr("Silo 上次运行时异常退出。你的数据是安全的。"))
@@ -216,7 +219,7 @@ def _open_logs_dir(logs_dir: Path) -> None:
     try:
         if sys.platform == "win32":
             # 优先 os.startfile (Windows 独有, 打开资源管理器)
-            os.startfile(str(logs_dir))  # type: ignore[attr-defined]
+            os.startfile(str(logs_dir))
         elif sys.platform == "darwin":
             import subprocess
 

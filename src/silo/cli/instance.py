@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import sys
 
+from silo.ui.i18n import tr
+
 
 def cmd_refresh(args: argparse.Namespace) -> int:
     """``silo refresh`` — 触发运行中实例刷新。"""
@@ -17,9 +19,9 @@ def cmd_refresh(args: argparse.Namespace) -> int:
     try:
         send_command("REFRESH")
     except Exception as e:
-        print(f"✗ 无法触发刷新: {e}", file=sys.stderr)
+        print(tr("✗ 无法触发刷新: {error}").format(error=e), file=sys.stderr)
         return 1
-    print("✓ 已发送刷新指令到运行中的实例")
+    print(tr("✓ 已发送刷新指令到运行中的实例"))
     return 0
 
 
@@ -30,7 +32,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
     try:
         send_command("QUIT")
     except Exception as e:
-        print(f"✗ 无法停止: {e}", file=sys.stderr)
+        print(tr("✗ 无法停止: {error}").format(error=e), file=sys.stderr)
         return 1
-    print("✓ 已发送退出指令")
+    print(tr("✓ 已发送退出指令"))
     return 0

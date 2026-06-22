@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from silo.ui.i18n import tr
 from silo.ui.themes.manager import TOKENS, Palette, get_palette
 from silo.ui.widgets.icon import IconLabel
 
@@ -137,76 +138,76 @@ def build_main_window_actions(window: MainWindow) -> list[CommandAction]:
     return [
         CommandAction(
             id="quick-add",
-            title="新增待办",
-            hint="手动记录一条事项",
-            group="操作",
+            title=tr("新增待办"),
+            hint=tr("手动记录一条事项"),
+            group=tr("操作"),
             icon="plus",
             run=window._open_quick_add,
         ),
         CommandAction(
             id="refresh",
-            title="立即刷新",
-            hint="重新拉取消息并分析",
-            group="操作",
+            title=tr("立即刷新"),
+            hint=tr("重新拉取消息并分析"),
+            group=tr("操作"),
             icon="refresh",
             shortcut="Ctrl+R",
             run=window._on_refresh_clicked,
         ),
         CommandAction(
             id="cycle-theme",
-            title="切换主题",
-            hint="在深色/浅色/午夜之间循环",
-            group="操作",
+            title=tr("切换主题"),
+            hint=tr("在深色/浅色/午夜之间循环"),
+            group=tr("操作"),
             icon="palette",
             shortcut="Ctrl+T",
             run=window._cycle_theme,
         ),
         CommandAction(
             id="open-settings",
-            title="打开设置",
-            group="操作",
+            title=tr("打开设置"),
+            group=tr("操作"),
             icon="settings",
             run=window._open_settings,
         ),
         CommandAction(
             id="open-ai",
-            title="打开 AI 助手",
-            group="操作",
+            title=tr("打开 AI 助手"),
+            group=tr("操作"),
             icon="brain",
             run=window._open_ai_assistant,
         ),
         CommandAction(
             id="goto-todos",
-            title="待办",
-            hint="切换到待办标签页",
-            group="导航",
+            title=tr("待办"),
+            hint=tr("切换到待办标签页"),
+            group=tr("导航"),
             icon="list-checks",
             shortcut="Ctrl+1",
             run=lambda: window._tabbar.setCurrentIndex(window._TAB_TODO),
         ),
         CommandAction(
             id="goto-files",
-            title="文件",
-            hint="切换到文件标签页",
-            group="导航",
+            title=tr("文件"),
+            hint=tr("切换到文件标签页"),
+            group=tr("导航"),
             icon="paperclip",
             shortcut="Ctrl+2",
             run=lambda: window._tabbar.setCurrentIndex(window._TAB_FILE),
         ),
         CommandAction(
             id="goto-sessions",
-            title="会话",
-            hint="切换到会话标签页",
-            group="导航",
+            title=tr("会话"),
+            hint=tr("切换到会话标签页"),
+            group=tr("导航"),
             icon="message-square",
             shortcut="Ctrl+3",
             run=lambda: window._tabbar.setCurrentIndex(window._TAB_SESSION),
         ),
         CommandAction(
             id="focus-search",
-            title="搜索待办",
-            hint="聚焦搜索框",
-            group="导航",
+            title=tr("搜索待办"),
+            hint=tr("聚焦搜索框"),
+            group=tr("导航"),
             icon="search",
             shortcut="Ctrl+F",
             run=window._search.setFocus,
@@ -246,7 +247,7 @@ class CommandPalette(QDialog):
 
         # 搜索框
         self._search = QLineEdit()
-        self._search.setPlaceholderText("输入命令或搜索…")
+        self._search.setPlaceholderText(tr("输入命令或搜索…"))
         self._search.setClearButtonEnabled(True)
         self._search.setObjectName("commandSearch")
         self._search.setContentsMargins(TOKENS.sp_3, TOKENS.sp_3, TOKENS.sp_3, TOKENS.sp_2)
@@ -267,7 +268,7 @@ class CommandPalette(QDialog):
         hint_bar = QFrame()
         hint_layout = QHBoxLayout(hint_bar)
         hint_layout.setContentsMargins(TOKENS.sp_3, TOKENS.sp_2, TOKENS.sp_3, TOKENS.sp_2)
-        hint = QLabel("↑↓ 选择   ↵ 执行   esc 关闭")
+        hint = QLabel(tr("↑↓ 选择   ↵ 执行   esc 关闭"))
         hint.setObjectName("faint")
         hint_layout.addWidget(hint)
         hint_layout.addStretch()
@@ -311,7 +312,7 @@ class CommandPalette(QDialog):
             self._list.addItem(item)
             self._list.setItemWidget(item, widget)
 
-        self._count_label.setText(f"{len(self._filtered)} 条结果")
+        self._count_label.setText(tr("{n} 条结果").format(n=len(self._filtered)))
         if self._filtered:
             # 选中第一条可选项
             for i in range(self._list.count()):

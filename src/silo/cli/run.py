@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 
 from silo.cli._common import _print_banner
+from silo.ui.i18n import tr
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -27,10 +28,10 @@ def cmd_run(args: argparse.Namespace) -> int:
 
         port = load_settings().single_instance_port
         if is_running(port):
-            print("✓ 检测到已有实例运行, 激活其窗口...")
+            print(tr("✓ 检测到已有实例运行, 激活其窗口..."))
             try:
                 send_command("SHOW", port=port)
-                print("✓ 已激活现有窗口")
+                print(tr("✓ 已激活现有窗口"))
             except Exception:
                 # SHOW 可能不在白名单/旧版本不支持, 不阻断
                 pass

@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from silo import __version__
+from silo.ui.i18n import tr
 
 
 def cmd_data(args: argparse.Namespace) -> int:
@@ -21,7 +22,7 @@ def cmd_data(args: argparse.Namespace) -> int:
     """
     sub = getattr(args, "data_cmd", None)
     if sub is None:
-        print("用法: silo data {clear-cache|export|import|reset}", file=sys.stderr)
+        print(tr("用法: silo data {clear-cache|export|import|reset}"), file=sys.stderr)
         return 1
 
     from silo.platform.paths import cache_dir, db_path
@@ -34,9 +35,9 @@ def cmd_data(args: argparse.Namespace) -> int:
             try:
                 shutil.rmtree(cache)
                 cache.mkdir()
-                print(f"✓ 已清除缓存: {cache}")
+                print(tr("✓ 已清除缓存: {cache}").format(cache=cache))
             except OSError as e:
-                print(f"✗ 清除缓存失败 (可能有进程占用): {e}", file=sys.stderr)
+                print(tr("✗ 清除缓存失败 (可能有进程占用): {error}").format(error=e), file=sys.stderr)
                 return 1
         return 0
 
@@ -53,7 +54,7 @@ def cmd_data(args: argparse.Namespace) -> int:
             no_backup=getattr(args, "no_backup", False),
         )
 
-    print(f"未知子命令: {sub}", file=sys.stderr)
+    print(tr("未知子命令: {sub}").format(sub=sub), file=sys.stderr)
     return 1
 
 
@@ -65,7 +66,7 @@ def _data_export(db: str | Path) -> int:
 
     db = Path(db)
     if not db.exists():
-        print(f"✗ 数据库不存在: {db}", file=sys.stderr)
+        print(tr("✗ 数据库不存在: {db}").format(db=db), file=sys.stderr)
         return 1
     from silo.core.repository import Repository
 
@@ -104,7 +105,7 @@ def _data_export(db: str | Path) -> int:
 
     out = db.parent / f"silo-export-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"✓ 已导出到: {out} ({len(data['todos'])} 待办, {len(data['pending_files'])} 文件)")
+    print(tr("✓ 已导出到: {out} ({todos} 待办, {files} 文件)").format(out=out, todos=len(data['todos']), files=len(data['pending_files'])))
     return 0
 
 
@@ -114,16 +115,16 @@ def _data_import(path_str: str | None) -> int:
     from pathlib import Path
 
     if not path_str:
-        print("✗ 缺少导入文件路径", file=sys.stderr)
+        print(tr("✗ 缺少导入文件路径"), file=sys.stderr)
         return 1
     p = Path(path_str)
     if not p.exists():
-        print(f"✗ 文件不存在: {p}", file=sys.stderr)
+        print(tr("✗ 文件不存在: {path}").format(path=p), file=sys.stderr)
         return 1
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
-        print(f"✗ JSON 解析失败: {e}", file=sys.stderr)
+        print(tr("✗ JSON 解析失败: {error}").format(error=e), file=sys.stderr)
         return 1
 
     from silo.core.repository import Repository
@@ -162,7 +163,7 @@ def _data_import(path_str: str | None) -> int:
             added_files += int(ok)
     finally:
         repo.close()
-    print(f"✓ 导入完成: +{added_todos} 待办, +{added_files} 文件 (重复已跳过)")
+    print(tr("✓ 导入完成: +{todos} 待办, +{files} 文件 (重复已跳过)").format(todos=added_todos, files=added_files))
     return 0
 
 
@@ -174,23 +175,23 @@ def _data_reset(db: str | Path, *, yes: bool, no_backup: bool) -> int:
 
     db = Path(db)
     if not db.exists():
-        print(f"✓ 数据库不存在, 无需重置: {db}")
+        print(tr("✓ 数据库不存在, 无需重置: {db}").format(db=db))
         return 0
 
     # 交互式确认 (除非 --yes)
     if not yes:
         print("=" * 60, file=sys.stderr)
-        print("⚠️  警告: 即将删除所有数据!", file=sys.stderr)
-        print(f"   数据库: {db}", file=sys.stderr)
-        print("   包含: 全部待办 / 反馈学习 / 会话权重 / 文件提醒", file=sys.stderr)
+        print(tr("⚠️  警告: 即将删除所有数据!"), file=sys.stderr)
+        print(tr("   数据库: {db}").format(db=db), file=sys.stderr)
+        print(tr("   包含: 全部待办 / 反馈学习 / 会话权重 / 文件提醒"), file=sys.stderr)
         print("=" * 60, file=sys.stderr)
         try:
-            ans = input("输入 'DELETE' 确认彻底删除: ").strip()
+            ans = input(tr("输入 'DELETE' 确认彻底删除: ")).strip()
         except (EOFError, KeyboardInterrupt):
-            print("\n已取消", file=sys.stderr)
+            print(tr("\n已取消"), file=sys.stderr)
             return 1
         if ans != "DELETE":
-            print("已取消 (输入不是 'DELETE')", file=sys.stderr)
+            print(tr("已取消 (输入不是 'DELETE')"), file=sys.stderr)
             return 1
 
     # 自动备份 (除非 --no-backup)
@@ -199,15 +200,15 @@ def _data_reset(db: str | Path, *, yes: bool, no_backup: bool) -> int:
         backup = db.with_name(f"{db.stem}.backup-{ts}{db.suffix}")
         try:
             shutil.copy2(db, backup)
-            print(f"✓ 已自动备份到: {backup}")
+            print(tr("✓ 已自动备份到: {backup}").format(backup=backup))
         except OSError as e:
-            print(f"⚠ 备份失败 ({e}), 继续删除? 输入 'FORCE' 强制: ", file=sys.stderr, end="")
+            print(tr("⚠ 备份失败 ({error}), 继续删除? 输入 'FORCE' 强制: ").format(error=e), file=sys.stderr, end="")
             try:
                 if input().strip() != "FORCE":
-                    print("已取消", file=sys.stderr)
+                    print(tr("已取消"), file=sys.stderr)
                     return 1
             except (EOFError, KeyboardInterrupt):
-                print("\n已取消", file=sys.stderr)
+                print(tr("\n已取消"), file=sys.stderr)
                 return 1
 
     try:
@@ -215,9 +216,9 @@ def _data_reset(db: str | Path, *, yes: bool, no_backup: bool) -> int:
         # 清理 WAL/SHM 旁车
         for suffix in ("-wal", "-shm", "-journal"):
             db.with_name(db.name + suffix).unlink(missing_ok=True)
-        print(f"✓ 已重置数据库: {db}")
-        print("  (如需恢复, 使用上一步的备份文件)")
+        print(tr("✓ 已重置数据库: {db}").format(db=db))
+        print(tr("  (如需恢复, 使用上一步的备份文件)"))
         return 0
     except OSError as e:
-        print(f"✗ 删除失败: {e}", file=sys.stderr)
+        print(tr("✗ 删除失败: {error}").format(error=e), file=sys.stderr)
         return 1

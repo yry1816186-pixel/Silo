@@ -82,7 +82,6 @@ def prefers_reduced_motion() -> bool:
     动画代码应查询本函数, True 时跳过非必要动画 (保留 opacity 过渡,
     去掉位移/缩放/shimmer)。
     """
-    global _reduced_motion_override
     import os
 
     # 1. 环境变量 (测试/无障碍工具用)
@@ -138,14 +137,14 @@ def _mac_prefers_reduced_motion() -> bool:  # pragma: no cover - 平台特定
     """macOS: 读 NSWorkspace.shared.accessibilityDisplayShouldReduceMotion。"""
     import subprocess
 
-    r = subprocess.run(
+    subprocess.run(
         ["defaults", "read", "-g", "com.apple.swing.beep.enabled"],
-        capture_output=True, text=True, timeout=2,
+        capture_output=True, text=True, timeout=2, check=False,
     )
     # 真实键是 accessibilityDisplayShouldReduceMotion, 用更通用的检测
     r2 = subprocess.run(
         ["defaults", "read", "com.apple.universalaccess", "reduceMotion"],
-        capture_output=True, text=True, timeout=2,
+        capture_output=True, text=True, timeout=2, check=False,
     )
     return r2.returncode == 0 and "1" in r2.stdout
 
@@ -156,7 +155,7 @@ def _linux_prefers_reduced_motion() -> bool:  # pragma: no cover - 平台特定
 
     r = subprocess.run(
         ["gsettings", "get", "org.gnome.desktop.interface", "enable-animations"],
-        capture_output=True, text=True, timeout=2,
+        capture_output=True, text=True, timeout=2, check=False,
     )
     if r.returncode == 0:
         return "false" in r.stdout.lower()

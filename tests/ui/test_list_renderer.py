@@ -11,9 +11,17 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QFrame, QLabel, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
-from silo.core.models import Priority, TodoStatus
+from silo.core.models import Priority, Todo, TodoStatus
 from silo.core.repository import Repository
 from silo.ui.list_renderer import ListRenderer, RenderCallbacks, RenderContext
 from silo.ui.themes.manager import get_palette
@@ -201,7 +209,8 @@ def test_render_todos_offline_adds_banner_and_dims(
     _add_todo(repo, title="历史待办", priority=Priority.MEDIUM)
     renderer.render_todos(_ctx(repo, wechat_offline=True), _no_op_callbacks())
     widgets = _content_widgets(renderer)
-    banners = [w for w in widgets if isinstance(w, QLabel) and w.objectName() == "offline_banner"]
+    # banner 现在是 QFrame (含 QLabel + 可选"重连"按钮), 用 objectName 匹配
+    banners = [w for w in widgets if w.objectName() == "offline_banner"]
     assert len(banners) == 1
     cards = [w for w in widgets if isinstance(w, TodoCard)]
     assert len(cards) == 1
@@ -349,3 +358,80 @@ def test_render_clears_previous_content_between_renders(
     renderer.render_todos(_ctx(repo), _no_op_callbacks())
     second = [w for w in _content_widgets(renderer) if isinstance(w, TodoCard)]
     assert len(second) == 1
+
+
+# ---------------------------------------------------------------------------
+# P1-6: 主列表分页 (加载更多, 移除静默硬截断)
+# ---------------------------------------------------------------------------
+
+
+def _load_more_buttons(renderer: ListRenderer) -> list[QPushButton]:
+    """当前页所有"加载更多"按钮 (objectName 以 ``load_more_`` 开头)。"""
+    return [
+        w
+        for w in _content_widgets(renderer)
+        if isinstance(w, QPushButton) and w.objectName().startswith("load_more_")
+    ]
+
+
+@pytest.mark.unit
+def test_render_todos_load_more_when_exceeding_page(
+    renderer: ListRenderer, repo: Repository
+) -> None:
+    """★ P1-6: 超过初始页 (30) 时尾部置"加载更多"按钮, 剩余项可达 (不再静默截断)。"""
+    for i in range(32):
+        _add_todo(repo, title=f"任务{i}", fingerprint=f"fp_{i}")
+    renderer.render_todos(_ctx(repo), _no_op_callbacks())
+    cards = [w for w in _content_widgets(renderer) if isinstance(w, TodoCard)]
+    load_mores = _load_more_buttons(renderer)
+    assert len(cards) == 30  # 初始页
+    assert len(load_mores) == 1
+    assert "还有 2 项" in load_mores[0].text()
+
+
+@pytest.mark.unit
+def test_load_more_appends_remaining(renderer: ListRenderer, repo: Repository) -> None:
+    """★ P1-6: 点击"加载更多"追加剩余卡片, 全部加载后按钮消失。"""
+    for i in range(32):
+        _add_todo(repo, title=f"任务{i}", fingerprint=f"fp_{i}")
+    renderer.render_todos(_ctx(repo), _no_op_callbacks())
+    _load_more_buttons(renderer)[0].click()
+    cards = [w for w in _content_widgets(renderer) if isinstance(w, TodoCard)]
+    assert len(cards) == 32  # 全部加载
+    assert _load_more_buttons(renderer) == []  # 无剩余, 按钮消失
+
+
+@pytest.mark.unit
+def test_render_todos_no_load_more_at_page_boundary(
+    renderer: ListRenderer, repo: Repository
+) -> None:
+    """★ P1-6: 待办数恰等于初始页 (30) 时不显示"加载更多" (边界)。"""
+    for i in range(30):
+        _add_todo(repo, title=f"任务{i}", fingerprint=f"fp_{i}")
+    renderer.render_todos(_ctx(repo), _no_op_callbacks())
+    assert _load_more_buttons(renderer) == []
+
+
+@pytest.mark.unit
+def test_grouped_mode_load_more_per_section(
+    renderer: ListRenderer, repo: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """★ P1-6: 分组模式 (priority + 有 overdue) 每节独立分页, 各置"加载更多"。"""
+    # 强制按标题标记 overdue, 触发分组路径 (避免依赖 due_hint 解析)
+    monkeypatch.setattr(
+        Todo,
+        "is_overdue",
+        property(lambda self: "逾期" in (self.title or "")),
+    )
+    for i in range(20):  # 20 个 overdue → 第 0 节
+        _add_todo(
+            repo, title=f"逾期任务{i}", priority=Priority.HIGH, fingerprint=f"od_{i}"
+        )
+    for i in range(20):  # 20 个普通 → 第 1 节
+        _add_todo(repo, title=f"普通任务{i}", fingerprint=f"nm_{i}")
+    renderer.render_todos(_ctx(repo, sort_order="priority"), _no_op_callbacks())
+    cards = [w for w in _content_widgets(renderer) if isinstance(w, TodoCard)]
+    load_mores = _load_more_buttons(renderer)
+    # 分组初始每节 15: overdue 15 + 普通 15 = 30
+    assert len(cards) == 30
+    assert [w.objectName() for w in load_mores] == ["load_more_0", "load_more_1"]

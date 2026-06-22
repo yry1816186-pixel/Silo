@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from silo.ui.i18n import tr
+
 
 def cmd_test(args: argparse.Namespace) -> int:
     """``silo test`` — 运行测试套件 (开发用)。"""
@@ -25,7 +27,7 @@ def cmd_test(args: argparse.Namespace) -> int:
         marker_parts.append("not llm")
     if marker_parts:
         cmd_list.extend(["-m", " and ".join(marker_parts)])
-    print(f"运行: {' '.join(cmd_list)}")
+    print(tr("运行: {cmd}").format(cmd=' '.join(cmd_list)))
     return subprocess.call(cmd_list)
 
 
@@ -38,26 +40,26 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
     if getattr(args, "real", False):
         extract_fn = _real_llm_extract
-        mode = "真实 LLM"
+        mode = tr("真实 LLM")
     else:
         extract_fn = _rule_baseline_extract
-        mode = "规则兜底基线"
+        mode = tr("规则兜底基线")
 
-    print(f"评测模式: {mode}")
-    print(f"数据集:   {dataset}")
+    print(tr("评测模式: {mode}").format(mode=mode))
+    print(tr("数据集:   {dataset}").format(dataset=dataset))
     if not dataset.is_file():
-        print(f"评测数据集不存在: {dataset}", file=sys.stderr)
+        print(tr("评测数据集不存在: {dataset}").format(dataset=dataset), file=sys.stderr)
         return 2
 
     report = evaluate_all(extract_fn, dataset=dataset)
     print(format_report(report))
 
     if report.total_cases == 0:
-        print("\n评测数据集为空", file=sys.stderr)
+        print(tr("\n评测数据集为空"), file=sys.stderr)
         return 2
 
     if fail_under and report.f1 < fail_under:
-        print(f"\nF1 {report.f1:.1%} 低于门槛 {fail_under:.1%}")
+        print(tr("\nF1 {f1} 低于门槛 {threshold}").format(f1=f"{report.f1:.1%}", threshold=f"{fail_under:.1%}"))
         return 1
     return 0
 
