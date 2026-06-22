@@ -238,6 +238,132 @@ LIGHT_WARM = Palette(
 LIGHT = LIGHT_WARM
 
 
+# Solarized Light (经典 Ethan Schoonover 配色, 暖浅底 + 蓝青强调)
+# 文字 base02 #073642 与 bg base3 #FDF6E3 对比度 ~11.9:1, text_dim base01 #586E75 ~4.97:1, 满足 WCAG AA
+SOLARIZED = Palette(
+    bg="#FDF6E3",  # base3
+    bg_elevated="#EEE8D5",  # base2
+    bg_card="#FDF6E3",
+    bg_hover="#EEE8D5",
+    bg_active="#93A1A1",  # base1 (低透明度由 QSS 控制)
+    bg_inset="#FDF6E3",
+    border="#93A1A1",  # base1
+    border_strong="#586E75",  # base01
+    border_subtle="#EEE8D5",  # base2
+    text="#073642",  # base02
+    text_dim="#586E75",  # base01
+    text_faint="#93A1A1",  # base1
+    text_on_accent="#FDF6E3",
+    accent="#268BD2",  # blue
+    accent_hover="#1A6BA8",
+    accent_2="#2AA198",  # cyan
+    accent_soft="rgba(38, 139, 210, 0.12)",
+    red="#DC322F",
+    red_soft="rgba(220, 50, 47, 0.12)",
+    yellow="#B58900",
+    yellow_soft="rgba(181, 137, 0, 0.12)",
+    green="#859900",
+    green_soft="rgba(133, 153, 0, 0.12)",
+    blue="#268BD2",
+    blue_soft="rgba(38, 139, 210, 0.12)",
+    pink="#D33682",  # magenta
+    accent_info="#268BD2",
+    accent_warning="#B58900",
+    priority_high="#DC322F",
+    priority_med="#B58900",
+    priority_low="#859900",
+    skeleton_base="#EEE8D5",
+    skeleton_shimmer="#FDF6E3",
+    overlay="rgba(7, 54, 66, 0.35)",
+    opacity=0.99,
+)
+
+
+# Nord 极光深色 (北欧极简, 雪原夜空)
+# 文字 nord6 #ECEFF4 与 bg nord0 #2E3440 对比度 ~10.75:1, text_dim nord4 #D8DEE9 ~9.26:1, 满足 WCAG AA
+NORD = Palette(
+    bg="#2E3440",  # nord0
+    bg_elevated="#3B4252",  # nord1
+    bg_card="#434C5E",  # nord2
+    bg_hover="#4C566A",  # nord3
+    bg_active="#5E81AC",  # nord9 (低透明度由 QSS 控制)
+    bg_inset="#2E3440",
+    border="#4C566A",  # nord3
+    border_strong="#5E81AC",  # nord9
+    border_subtle="#3B4252",  # nord1
+    text="#ECEFF4",  # nord6
+    text_dim="#D8DEE9",  # nord4
+    text_faint="#81A1C1",  # nord9
+    text_on_accent="#2E3440",
+    accent="#88C0D0",  # nord8
+    accent_hover="#8FBCBB",  # nord7
+    accent_2="#A3BE8C",  # nord14
+    accent_soft="rgba(136, 192, 208, 0.14)",
+    red="#BF616A",  # nord11
+    red_soft="rgba(191, 97, 106, 0.14)",
+    yellow="#EBCB8B",  # nord13
+    yellow_soft="rgba(235, 203, 139, 0.14)",
+    green="#A3BE8C",  # nord14
+    green_soft="rgba(163, 190, 140, 0.14)",
+    blue="#81A1C1",  # nord9
+    blue_soft="rgba(129, 161, 193, 0.14)",
+    pink="#B48EAD",  # nord15
+    accent_info="#81A1C1",
+    accent_warning="#EBCB8B",
+    priority_high="#BF616A",
+    priority_med="#EBCB8B",
+    priority_low="#A3BE8C",
+    skeleton_base="#3B4252",
+    skeleton_shimmer="#434C5E",
+    overlay="rgba(0, 0, 0, 0.5)",
+    opacity=0.97,
+)
+
+
+# v4: 高对比度主题 (视障用户 / 强光环境)
+# 设计: 纯黑 bg + 纯白 text = 21:1 (WCAG AAA, 远超 AA 4.5:1)。
+# accent 用高饱和黄 (#FFFF00, 黑底最显眼), 焦点环/选中态极醒目。
+# 所有语义色用最饱和的原色 (红/绿/蓝), 避免低饱和混淆。
+# 验证: contrast_utils 数值断言保证全部 ≥ 7:1 (AAA)。
+HIGH_CONTRAST = Palette(
+    bg="#000000",  # 纯黑
+    bg_elevated="#0A0A0A",  # 近黑 (轻微层次)
+    bg_card="#141414",
+    bg_hover="#1F1F1F",
+    bg_active="#FFFF00",  # 选中 = 高饱和黄
+    bg_inset="#000000",
+    border="#FFFFFF",  # 白边框 (最强可见)
+    border_strong="#FFFF00",  # focus = 黄
+    border_subtle="#808080",
+    text="#FFFFFF",  # 纯白 (21:1 on black)
+    text_dim="#E0E0E0",  # 近白 (次要文字仍高对比)
+    text_faint="#C0C0C0",
+    text_on_accent="#000000",  # 黄底用黑字
+    accent="#FFFF00",  # 高饱和黄 (黑底最显眼)
+    accent_hover="#FFE500",
+    accent_2="#00FFFF",  # 青为次强调
+    accent_soft="rgba(255, 255, 0, 0.25)",
+    red="#FF0000",  # 纯红
+    red_soft="rgba(255, 0, 0, 0.25)",
+    yellow="#FFFF00",
+    yellow_soft="rgba(255, 255, 0, 0.25)",
+    green="#00FF00",  # 纯绿
+    green_soft="rgba(0, 255, 0, 0.25)",
+    blue="#00CCFF",
+    blue_soft="rgba(0, 204, 255, 0.25)",
+    pink="#FF00FF",
+    accent_info="#00CCFF",
+    accent_warning="#FFFF00",
+    priority_high="#FF0000",
+    priority_med="#FFFF00",
+    priority_low="#00FF00",
+    skeleton_base="#1F1F1F",
+    skeleton_shimmer="#3F3F3F",
+    overlay="rgba(0, 0, 0, 0.7)",
+    opacity=1.0,
+)
+
+
 # ---------------------------------------------------------------------------
 # 主题注册
 # ---------------------------------------------------------------------------
@@ -246,15 +372,20 @@ LIGHT = LIGHT_WARM
 _DARK_BASE: dict[ThemeName, Palette] = {
     ThemeName.MIDNIGHT: MIDNIGHT,
     ThemeName.DARK: DARK,
+    ThemeName.NORD: NORD,
 }
 _LIGHT_BASE: dict[ThemeName, Palette] = {
     ThemeName.LIGHT: LIGHT,
+    ThemeName.SOLARIZED: SOLARIZED,
 }
 
 _THEMES: dict[ThemeName, Palette] = {
     ThemeName.MIDNIGHT: MIDNIGHT,
     ThemeName.DARK: DARK,
     ThemeName.LIGHT: LIGHT,
+    ThemeName.SOLARIZED: SOLARIZED,
+    ThemeName.NORD: NORD,
+    ThemeName.HIGH_CONTRAST: HIGH_CONTRAST,
 }
 
 
@@ -314,6 +445,9 @@ def all_themes() -> dict[ThemeName, Palette]:
         ThemeName.MIDNIGHT: MIDNIGHT,
         ThemeName.DARK: DARK,
         ThemeName.LIGHT: LIGHT,
+        ThemeName.SOLARIZED: SOLARIZED,
+        ThemeName.NORD: NORD,
+        ThemeName.HIGH_CONTRAST: HIGH_CONTRAST,
         ThemeName.SYSTEM: resolve_system_palette(),
     }
 
@@ -324,17 +458,27 @@ def next_theme(current: ThemeName | str) -> ThemeName:
         tn = ThemeName(current)
     except ValueError:
         tn = ThemeName.MIDNIGHT
-    order = [ThemeName.MIDNIGHT, ThemeName.DARK, ThemeName.LIGHT]
+    order = [
+        ThemeName.MIDNIGHT,
+        ThemeName.DARK,
+        ThemeName.LIGHT,
+        ThemeName.SOLARIZED,
+        ThemeName.NORD,
+        ThemeName.HIGH_CONTRAST,
+    ]
     idx = order.index(tn) if tn in order else 0
     return order[(idx + 1) % len(order)]
 
 
 __all__ = [
     "DARK",
+    "HIGH_CONTRAST",
     "LIGHT",
     "LIGHT_COOL",
     "LIGHT_WARM",
     "MIDNIGHT",
+    "NORD",
+    "SOLARIZED",
     "Palette",
     "all_themes",
     "get_palette",

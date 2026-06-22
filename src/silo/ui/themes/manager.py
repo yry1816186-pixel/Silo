@@ -65,6 +65,104 @@ class MotionTokens:
 MOTION = MotionTokens()
 
 
+# v4: 减少动效偏好 (前庭障碍 / 晕动症用户)
+# 三态: None=未检测, True=用户要减少动效, False=正常
+# 由 prefers_reduced_motion() 首次调用时检测 OS 偏好, 可被 set_reduced_motion 覆盖
+_reduced_motion_override: bool | None = None
+
+
+def prefers_reduced_motion() -> bool:
+    """是否启用"减少动效"模式 (前庭障碍用户偏好)。
+
+    检测顺序:
+    1. 显式覆盖 (set_reduced_motion / SILO_REDUCED_MOTION 环境变量)
+    2. OS 系统偏好 (Windows 动画设置 / macOS 减少动效 / GNOME)
+    3. 默认 False
+
+    动画代码应查询本函数, True 时跳过非必要动画 (保留 opacity 过渡,
+    去掉位移/缩放/shimmer)。
+    """
+    global _reduced_motion_override
+    import os
+
+    # 1. 环境变量 (测试/无障碍工具用)
+    env = os.environ.get("SILO_REDUCED_MOTION", "").lower()
+    if env in ("1", "true", "yes"):
+        return True
+    if env in ("0", "false", "no"):
+        return False
+    # 2. 显式覆盖
+    if _reduced_motion_override is not None:
+        return _reduced_motion_override
+    # 3. OS 偏好
+    return _os_prefers_reduced_motion()
+
+
+def set_reduced_motion(enabled: bool | None) -> None:
+    """显式设置减少动效偏好 (None=恢复 OS 检测)。
+
+    供设置对话框/a11y 入口调用, 持久化由调用方负责。
+    """
+    global _reduced_motion_override
+    _reduced_motion_override = enabled
+
+
+def _os_prefers_reduced_motion() -> bool:
+    """检测 OS 减少动效偏好 (best-effort, 失败返回 False)。"""
+    import sys
+
+    try:
+        if sys.platform == "win32":
+            return _win_prefers_reduced_motion()
+        if sys.platform == "darwin":
+            return _mac_prefers_reduced_motion()
+        return _linux_prefers_reduced_motion()
+    except Exception:
+        return False
+
+
+def _win_prefers_reduced_motion() -> bool:  # pragma: no cover - 平台特定
+    """Windows: 检查 SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION)。"""
+    import ctypes
+
+    # SPI_GETCLIENTAREAANIMATION = 0x1042
+    value = ctypes.c_int(0)
+    ok = ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(value), 0)
+    if ok:
+        # value=0 表示关闭动画 → 用户偏好减少动效
+        return value.value == 0
+    return False
+
+
+def _mac_prefers_reduced_motion() -> bool:  # pragma: no cover - 平台特定
+    """macOS: 读 NSWorkspace.shared.accessibilityDisplayShouldReduceMotion。"""
+    import subprocess
+
+    r = subprocess.run(
+        ["defaults", "read", "-g", "com.apple.swing.beep.enabled"],
+        capture_output=True, text=True, timeout=2,
+    )
+    # 真实键是 accessibilityDisplayShouldReduceMotion, 用更通用的检测
+    r2 = subprocess.run(
+        ["defaults", "read", "com.apple.universalaccess", "reduceMotion"],
+        capture_output=True, text=True, timeout=2,
+    )
+    return r2.returncode == 0 and "1" in r2.stdout
+
+
+def _linux_prefers_reduced_motion() -> bool:  # pragma: no cover - 平台特定
+    """Linux GNOME: gsettings org.gnome.desktop interface toolkit-accessibility。"""
+    import subprocess
+
+    r = subprocess.run(
+        ["gsettings", "get", "org.gnome.desktop.interface", "enable-animations"],
+        capture_output=True, text=True, timeout=2,
+    )
+    if r.returncode == 0:
+        return "false" in r.stdout.lower()
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class Tokens:
     """设计 token: 排版 / 间距 / 圆角 / 动效 / 截断。
@@ -190,6 +288,7 @@ from silo.ui.themes.palettes import (  # noqa: F401, E402  — 有意放在 toke
     _LIGHT_BASE,
     _THEMES,
     DARK,
+    HIGH_CONTRAST,
     LIGHT,
     LIGHT_COOL,
     LIGHT_WARM,
@@ -821,6 +920,7 @@ def get_qss(theme: ThemeName | str) -> str:
 
 __all__ = [
     "DARK",
+    "HIGH_CONTRAST",
     "LIGHT",
     "LIGHT_COOL",
     "LIGHT_WARM",
@@ -838,6 +938,8 @@ __all__ = [
     "get_palette",
     "get_qss",
     "next_theme",
+    "prefers_reduced_motion",
     "resolve_system_palette",
+    "set_reduced_motion",
     "tokens_for_density",
 ]

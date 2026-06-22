@@ -21,6 +21,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Iterator
 from enum import StrEnum
 from pathlib import Path
@@ -28,6 +30,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+log = logging.getLogger(__name__)
 
 # v4: 解 core→platform 分层泄漏。
 # 原顶层 ``from silo.platform.paths import config_path`` 在 import 时即拖入
@@ -45,6 +49,9 @@ class ThemeName(StrEnum):
     DARK = "dark"
     LIGHT = "light"
     MIDNIGHT = "midnight"
+    SOLARIZED = "solarized"  # Solarized Light (经典暖浅色)
+    NORD = "nord"  # Nord 极光深色
+    HIGH_CONTRAST = "high_contrast"  # v4: 高对比度 (视障用户, WCAG AAA)
     SYSTEM = "system"  # 跟随系统
 
 
@@ -420,6 +427,115 @@ def save_settings(settings: SiloSettings, path: Path | None = None) -> None:
     _dump_toml(data, path)
 
 
+def load_settings_with_recovery(
+    path: Path | None = None,
+    *,
+    overrides: dict[str, Any] | None = None,
+) -> SiloSettings:
+    """加载配置, 损坏时自动备份并重建默认 (保证不抛异常)。
+
+    本函数是 :func:`load_settings` 的"自愈"包装:
+
+    1. 尝试调用 :func:`load_settings` 加载配置。
+       (注: :func:`_load_toml` 会吞掉 TOML 语法错误返回空字典,
+       所以这里先做一次显式的 TOML 解析以检测语法损坏。)
+    2. 若抛异常 (TOML 解析错误 / Schema 验证失败 / 文件 IO 错误):
+       a. 备份损坏的配置文件为 ``config.toml.corrupt.{timestamp}.bak``
+       b. 记录 warning 日志
+       c. 触发 :data:`EventType.CONFIG_RECOVERED` 事件
+       d. 返回默认 :class:`SiloSettings` 实例
+    3. 不抛任何异常, 保证调用方总能拿到有效配置。
+
+    Args:
+        path: 配置文件路径。None 用默认 :func:`config_path`。
+        overrides: 额外覆盖字段 (透传给 :func:`load_settings`)。
+
+    Returns:
+        :class:`SiloSettings` 实例 (有效配置或默认配置)。
+    """
+    if path is None:
+        from silo.platform.paths import config_path
+
+        path = config_path()
+
+    # 先做一次显式 TOML 语法检查 (_load_toml 会吞掉语法错误返回空字典,
+    # 导致 load_settings 静默返回默认值, 用户感知不到配置已损坏)。
+    # 仅当文件存在且非空时检查; 不存在或空文件走正常 load_settings 路径。
+    corrupt_exc: Exception | None = None
+    if path.exists() and path.stat().st_size > 0:
+        try:
+            import tomllib
+
+            with path.open("rb") as f:
+                tomllib.load(f)
+        except Exception as exc:
+            corrupt_exc = exc
+
+    if corrupt_exc is not None:
+        # TOML 语法损坏 → 直接走恢复路径
+        _backup_and_recover(path, corrupt_exc)
+        try:
+            return SiloSettings(**(overrides or {}))
+        except Exception:
+            return SiloSettings()
+
+    try:
+        return load_settings(path, overrides=overrides)
+    except Exception as exc:
+        # Schema 验证失败 / 其他异常 → 恢复
+        _backup_and_recover(path, exc)
+        try:
+            return SiloSettings(**(overrides or {}))
+        except Exception:
+            return SiloSettings()
+
+
+def _backup_and_recover(path: Path, exc: Exception) -> None:
+    """备份损坏的配置文件, 记日志, 发 CONFIG_RECOVERED 事件。
+
+    本函数不抛异常 (任何 IO 失败都静默处理), 仅负责副作用。
+
+    Args:
+        path: 损坏的配置文件路径。
+        exc: 导致恢复的异常。
+    """
+    backup_path: Path | None = None
+    try:
+        if path.exists():
+            timestamp = time.strftime("%Y%m%d_%H%M%S")
+            backup_path = path.with_name(f"{path.name}.corrupt.{timestamp}.bak")
+            # 避免同秒内重复覆盖
+            idx = 0
+            while backup_path.exists():
+                idx += 1
+                backup_path = path.with_name(
+                    f"{path.name}.corrupt.{timestamp}_{idx}.bak"
+                )
+            backup_path.write_bytes(path.read_bytes())
+    except Exception:
+        log.debug("备份损坏配置文件失败 (非致命)", exc_info=True)
+
+    log.warning(
+        "配置文件损坏, 已备份并重建默认: %s (备份: %s, 原因: %s)",
+        path,
+        backup_path or "<未创建>",
+        exc,
+    )
+
+    # 触发 CONFIG_RECOVERED 事件 (失败不致命, 仅 debug)
+    try:
+        from silo.core.events import EventType, get_event_bus
+
+        get_event_bus().publish(
+            EventType.CONFIG_RECOVERED,
+            path=str(path),
+            backup=str(backup_path) if backup_path else "",
+            error=str(exc),
+        )
+    except Exception:
+        log.debug("CONFIG_RECOVERED 事件发布失败", exc_info=True)
+
+
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """递归合并字典 (override 优先)。"""
     result = dict(base)
@@ -465,5 +581,6 @@ __all__ = [
     "WeChatCompanionConfig",
     "iter_flat",
     "load_settings",
+    "load_settings_with_recovery",
     "save_settings",
 ]
