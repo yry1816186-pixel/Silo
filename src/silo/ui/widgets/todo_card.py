@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from silo.core.models import Priority, Todo
+from silo.ui.i18n import tr
 from silo.ui.themes.manager import TOKENS, Palette
 from silo.ui.widgets.common import Chip
 from silo.ui.widgets.fmt import format_countdown, format_relative
@@ -66,7 +67,24 @@ class TodoCard(QFrame):
         self.customContextMenuRequested.connect(self._show_context_menu)
         # Phase 4 Task 18.3: 选中状态 (Ctrl+click 切换)
         self._selected = False
+        # 2.1: 卡片整体无障碍属性 (屏幕阅读器念出 "待办卡片: <标题>")
+        self.setAccessibleName(tr("待办卡片: {title}").format(title=todo.title))
         self._build_ui()
+        # _build_ui 完成后, 用具体元数据补全 description
+        self._update_accessible_description()
+
+    def _update_accessible_description(self) -> None:
+        """根据待办元数据生成无障碍描述 (优先级 + 截止 + 来源)。"""
+        parts: list[str] = []
+        pri_text = self._priority_style(self.todo.priority)[1]
+        parts.append(tr("优先级 {priority}").format(priority=pri_text))
+        if self.todo.due_at:
+            parts.append(tr("截止 {due}").format(due=format_countdown(self.todo.due_at)))
+        elif self.todo.due_hint:
+            parts.append(tr("截止 {due}").format(due=self.todo.due_hint))
+        if self.todo.source_chat:
+            parts.append(tr("来源 {source}").format(source=self.todo.source_chat))
+        self.setAccessibleDescription(" · ".join(parts))
 
     # ------------------------------------------------------------------
     # 构建
@@ -88,18 +106,25 @@ class TodoCard(QFrame):
 
         # 优先级 chip
         pri_color, pri_text = self._priority_style(pri)
-        chip_row.addWidget(Chip(pri_text, color=pri_color))
+        pri_chip = Chip(pri_text, color=pri_color)
+        pri_chip.setAccessibleName(tr("优先级标签"))
+        pri_chip.setAccessibleDescription(tr("优先级: {priority}").format(priority=pri_text))
+        chip_row.addWidget(pri_chip)
 
         # 截止时间 chip (有截止才显示; 逾期用红色)
         due_chip = self._make_due_chip()
         if due_chip is not None:
+            due_chip.setAccessibleName(tr("截止时间标签"))
             chip_row.addWidget(due_chip)
 
         chip_row.addStretch()
 
         # 置信度 (低置信时显示, 提示用户可能是误判)
         if self.todo.confidence < 0.5:
-            chip_row.addWidget(Chip("存疑", color=p.text_faint, soft=True))
+            doubt_chip = Chip(tr("存疑"), color=p.text_faint, soft=True)
+            doubt_chip.setAccessibleName(tr("置信度标签"))
+            doubt_chip.setAccessibleDescription(tr("AI 提取置信度较低, 可能是误判"))
+            chip_row.addWidget(doubt_chip)
 
         main_layout.addLayout(chip_row)
 
@@ -111,6 +136,7 @@ class TodoCard(QFrame):
             f"font-weight: {t.fw_semibold}; border: none; background: transparent;"
         )
         title_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        title_label.setAccessibleName(tr("待办标题: {title}").format(title=self.todo.title))
         main_layout.addWidget(title_label)
 
         # ---- 第 3 行: 详情 (有且不重复时) ----
@@ -125,6 +151,7 @@ class TodoCard(QFrame):
                 f"border: none; background: transparent;"
             )
             detail_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            detail_label.setAccessibleName(tr("待办详情"))
             main_layout.addWidget(detail_label)
 
         # ---- 第 4 行: 来源元信息 ----
@@ -142,13 +169,20 @@ class TodoCard(QFrame):
                 f"color: {p.text_faint}; font-size: {t.fs_xs}px; "
                 f"border: none; background: transparent; padding-top: 2px;"
             )
+            meta_label.setAccessibleName(tr("来源元信息"))
             main_layout.addWidget(meta_label)
 
         # ---- 第 5 行: 操作 ----
         main_layout.addLayout(self._build_action_row())
 
     def _build_action_row(self) -> QHBoxLayout:
-        """底部操作行: 完成 (主) + 更多 (菜单)。"""
+        """底部操作行: 完成 (主) + 忽略 (次, v4 外露) + 原文 + 更多 (菜单)。
+
+        v4 信息架构重做: 把"忽略"从 ⋯ 菜单提到外露按钮 (与完成并排)。
+        忽略是第二高频操作 (误报处理), 藏菜单里要点两下, 违背桌面 todo
+        应用标准模式 (Todoist/TickTick/Things 都是完成+忽略并排)。
+        低频操作 (复制/推迟/编辑/删除) 仍留在 ⋯ 菜单。
+        """
         p = self.palette
         t = TOKENS
         row = QHBoxLayout()
@@ -157,10 +191,10 @@ class TodoCard(QFrame):
         todo_id = self.todo.id or 0
 
         # 完成按钮 (主, 绿色)
-        done_btn = QPushButton("✓ 完成")
+        done_btn = QPushButton(tr("✓ 完成"))
         done_btn.setObjectName("primary")
         done_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        done_btn.setAccessibleName(f"标记完成: {self.todo.title}")
+        done_btn.setAccessibleName(tr("标记完成: {title}").format(title=self.todo.title))
         done_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         done_btn.setStyleSheet(
             f"QPushButton#primary {{ background-color: {p.green}; color: {p.text_on_accent}; "
@@ -171,25 +205,44 @@ class TodoCard(QFrame):
         done_btn.clicked.connect(lambda: self.done_clicked.emit(todo_id))
         row.addWidget(done_btn)
 
+        # 忽略按钮 (次, 幽灵 + 红色 hover) — v4 从 ⋯ 菜单外露
+        dismiss_btn = QPushButton(tr("✕ 忽略"))
+        dismiss_btn.setObjectName("ghost")
+        dismiss_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        dismiss_btn.setAccessibleName(tr("忽略此待办: {title}").format(title=self.todo.title))
+        dismiss_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        dismiss_btn.setToolTip(tr("不再提醒 (误报点这个)"))
+        dismiss_btn.setStyleSheet(
+            f"QPushButton#ghost {{ background-color: transparent; color: {p.text_dim}; "
+            f"border: 1px solid {p.border}; border-radius: {t.r_xs}; "
+            f"padding: 5px 12px; font-size: {t.fs_sm}px; }} "
+            f"QPushButton#ghost:hover {{ color: {p.red}; border-color: {p.red}; "
+            f"background-color: {_soften_for_btn(p.red)}; }}"
+        )
+        dismiss_btn.clicked.connect(lambda: self.dismiss_clicked.emit(todo_id))
+        row.addWidget(dismiss_btn)
+
         row.addStretch()
 
         # 查看原文 (幽灵按钮, 仅在有原文时显示)
         if self.todo.source_msg_ts or self.todo.extracted_from_msg_fp:
-            view_btn = QPushButton("💬 原文")
+            view_btn = QPushButton(tr("💬 原文"))
             view_btn.setObjectName("ghost")
             view_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            view_btn.setAccessibleName(f"查看原文上下文: {self.todo.title}")
+            view_btn.setAccessibleName(
+                tr("查看原文上下文: {title}").format(title=self.todo.title)
+            )
             view_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             view_btn.clicked.connect(lambda: self.view_context_clicked.emit(todo_id))
             row.addWidget(view_btn)
 
-        # 更多 (⋯)
+        # 更多 (⋯) — 低频操作: 复制/推迟/编辑/删除 (忽略已外露)
         more_btn = QPushButton("⋯")
         more_btn.setObjectName("ghost")
         more_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         more_btn.setFixedWidth(32)
-        more_btn.setToolTip("更多操作 (复制 / 推迟 / 忽略)")
-        more_btn.setAccessibleName(f"更多操作: {self.todo.title}")
+        more_btn.setToolTip(tr("更多操作 (复制 / 推迟 / 编辑 / 删除)"))
+        more_btn.setAccessibleName(tr("更多操作: {title}").format(title=self.todo.title))
         more_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         more_btn.clicked.connect(
             lambda checked: self._show_menu_at(more_btn.mapToGlobal(QPoint(0, more_btn.height())))
@@ -205,10 +258,10 @@ class TodoCard(QFrame):
         """返回 (颜色, 文本)。"""
         p = self.palette
         return {
-            Priority.HIGH: (p.red, "🔴 高"),
-            Priority.MEDIUM: (p.yellow, "🟡 中"),
-            Priority.LOW: (p.green, "🟢 低"),
-        }.get(pri, (p.text_faint, "⚪ 未分类"))
+            Priority.HIGH: (p.red, tr("🔴 高")),
+            Priority.MEDIUM: (p.yellow, tr("🟡 中")),
+            Priority.LOW: (p.green, tr("🟢 低")),
+        }.get(pri, (p.text_faint, tr("⚪ 未分类")))
 
     def _make_due_chip(self) -> QWidget | None:
         """构造截止时间 chip。有截止才返回。"""
@@ -251,40 +304,44 @@ class TodoCard(QFrame):
         )
         todo_id = self.todo.id or 0
 
-        act_done = QAction("✓  标记完成", menu)
+        act_done = QAction(tr("✓  标记完成"), menu)
         act_done.triggered.connect(lambda: self.done_clicked.emit(todo_id))
         menu.addAction(act_done)
 
-        act_view = QAction("💬  查看原文", menu)
+        act_view = QAction(tr("💬  查看原文"), menu)
         act_view.triggered.connect(lambda: self.view_context_clicked.emit(todo_id))
         menu.addAction(act_view)
 
-        act_copy = QAction("📋  复制标题", menu)
+        act_copy = QAction(tr("📋  复制标题"), menu)
         act_copy.triggered.connect(lambda: self.copy_clicked.emit(todo_id))
         menu.addAction(act_copy)
 
         # Phase 4 Task 18.1: 编辑待办
-        act_edit = QAction("✏️  编辑", menu)
+        act_edit = QAction(tr("✏️  编辑"), menu)
         act_edit.triggered.connect(lambda: self.edit_clicked.emit(todo_id))
         menu.addAction(act_edit)
 
         menu.addSeparator()
 
         # 推迟子菜单
-        postpone_menu = menu.addMenu("⏰  推迟")
-        for hours, label in [(1, "1 小时"), (4, "4 小时"), (24, "明天")]:
+        postpone_menu = menu.addMenu(tr("⏰  推迟"))
+        for hours, label in [
+            (1, tr("1 小时")),
+            (4, tr("4 小时")),
+            (24, tr("明天")),
+        ]:
             act = QAction(label, postpone_menu)
             act.triggered.connect(lambda checked, h=hours: self.postpone_clicked.emit(todo_id, h))
             postpone_menu.addAction(act)
 
         menu.addSeparator()
 
-        act_dismiss = QAction("✕  忽略此待办", menu)
+        act_dismiss = QAction(tr("✕  忽略此待办"), menu)
         act_dismiss.triggered.connect(lambda: self.dismiss_clicked.emit(todo_id))
         menu.addAction(act_dismiss)
 
         # Phase 4 Task 18.2: 删除待办 (软删除, 可撤销)
-        act_delete = QAction("🗑  删除", menu)
+        act_delete = QAction(tr("🗑  删除"), menu)
         act_delete.triggered.connect(lambda: self.delete_clicked.emit(todo_id))
         menu.addAction(act_delete)
         return menu
@@ -360,6 +417,21 @@ def _lighten(color: str) -> str:
     g = min(255, int(h[2:4], 16) + 25)
     b = min(255, int(h[4:6], 16) + 25)
     return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def _soften_for_btn(color: str, alpha: float = 0.12) -> str:
+    """把 #RRGGBB 转 rgba(r,g,b,alpha), 用于按钮 hover 的极淡背景。
+
+    比 _lighten 更适合"危险色 hover" (红色 hover 用提亮会变粉, 用半透明
+    红叠加在透明背景上才是正确的"淡红警示"效果)。
+    """
+    h = color.lstrip("#")
+    if len(h) != 6:
+        return color
+    r = int(h[0:2], 16)
+    g = int(h[2:4], 16)
+    b = int(h[4:6], 16)
+    return f"rgba({r}, {g}, {b}, {alpha})"
 
 
 __all__ = ["TodoCard"]
