@@ -166,6 +166,7 @@ def score_message(
     self_display: str = "me",
     chat_weight: float = 50.0,
     dismiss_patterns: set[str] | None = None,
+    sender_trust: float = 1.0,
     *,
     config: ScoringConfig | None = None,
 ) -> float:
@@ -260,6 +261,14 @@ def score_message(
     if len(text_stripped) > cfg.long_text_threshold:
         score -= cfg.long_text_penalty
 
+    # 发送人可信度衰减: trust < 0.5 衰减, trust > 0.5 接近不衰减
+    # 最终 factor = min_factor + (1-min_factor) * trust
+    # trust=0 → 0.3; trust=0.5 → 0.65; trust=1.0 → 1.0
+    trust_factor = cfg.sender_trust_min_factor + (1.0 - cfg.sender_trust_min_factor) * max(
+        0.0, min(1.0, sender_trust)
+    )
+    score *= trust_factor
+
     return max(0.0, min(100.0, score))
 
 
@@ -296,6 +305,7 @@ def filter_messages(
     msg_threshold: float = MSG_ANALYZE_THRESHOLD,
     *,
     config: ScoringConfig | None = None,
+    sender_trust_map: dict[str, float] | None = None,
 ) -> list[tuple[RawMessage, float]]:
     """过滤消息, 只保留值得分析的。
 
@@ -321,6 +331,10 @@ def filter_messages(
         # 评分文本、文件、链接消息
         if m.msg_type.value not in {"text", "file", "link"}:
             continue
+        # 查发送人可信度 (无 map 或无该发送人时用 1.0=不衰减, 保持向后兼容)
+        sender_trust = 1.0
+        if sender_trust_map and m.sender_id:
+            sender_trust = sender_trust_map.get(m.sender_id, 1.0)
         score = score_message(
             text=m.text or "",
             sender_display=m.sender_display or "",
@@ -329,6 +343,7 @@ def filter_messages(
             self_display=self_display,
             chat_weight=chat_weight,
             dismiss_patterns=dismiss_patterns,
+            sender_trust=sender_trust,
             config=cfg,
         )
         if score >= msg_threshold:

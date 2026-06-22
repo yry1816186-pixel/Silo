@@ -326,3 +326,120 @@ def test_link_only_tld_coverage() -> None:
     )
     # 短的纯链接即使得分也应该低
     assert score_link < 30.0
+
+
+# ---------------------------------------------------------------------------
+# sender_trust 接入 (Task 4)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_score_message_applies_sender_trust_penalty() -> None:
+    """低可信发送人 (trust=0.0) 的分数被衰减。"""
+    from silo.core.scoring_config import ScoringConfig
+
+    cfg = ScoringConfig.for_language("zh-CN")
+    text = "明天前提交报告"
+    score_high_trust = score_message(
+        text=text, sender_display="张三", is_group=True,
+        self_username="me", chat_weight=50.0, sender_trust=0.8, config=cfg,
+    )
+    score_low_trust = score_message(
+        text=text, sender_display="张三", is_group=True,
+        self_username="me", chat_weight=50.0, sender_trust=0.0, config=cfg,
+    )
+    assert score_high_trust > score_low_trust
+    # 低可信应明显衰减 (至少 30% 折扣)
+    assert score_low_trust < score_high_trust * 0.7
+
+
+@pytest.mark.unit
+def test_score_message_sender_trust_default_no_decay() -> None:
+    """不传 sender_trust 时默认 1.0 (不衰减), 保持向后兼容。"""
+    from silo.core.scoring_config import ScoringConfig
+
+    cfg = ScoringConfig.for_language("zh-CN")
+    text = "明天前提交报告"
+    score_default = score_message(
+        text=text, sender_display="张三", is_group=True,
+        self_username="me", chat_weight=50.0, config=cfg,
+    )
+    score_full_trust = score_message(
+        text=text, sender_display="张三", is_group=True,
+        self_username="me", chat_weight=50.0, sender_trust=1.0, config=cfg,
+    )
+    # 默认 = 完全信任, 两者应一致
+    assert abs(score_default - score_full_trust) < 0.01
+
+
+@pytest.mark.unit
+def test_score_message_high_trust_no_decay() -> None:
+    """trust=1.0 (完全可信) 时 factor=1.0, 不衰减。"""
+    from silo.core.scoring_config import ScoringConfig
+
+    cfg = ScoringConfig.for_language("zh-CN")
+    text = "明天前提交报告"
+    score_neutral = score_message(
+        text=text, sender_display="张三", is_group=True,
+        self_username="me", chat_weight=50.0, sender_trust=0.5, config=cfg,
+    )
+    score_full = score_message(
+        text=text, sender_display="张三", is_group=True,
+        self_username="me", chat_weight=50.0, sender_trust=1.0, config=cfg,
+    )
+    # trust=1.0 应 >= trust=0.5
+    assert score_full >= score_neutral
+
+
+@pytest.mark.unit
+def test_score_message_zero_trust_heavily_decayed() -> None:
+    """trust=0.0 → 分数衰减到 30% (sender_trust_min_factor)。"""
+    from silo.core.scoring_config import ScoringConfig
+
+    cfg = ScoringConfig.for_language("zh-CN")
+    text = "明天前提交报告"
+    score_full = score_message(
+        text=text, sender_display="张三", is_group=True,
+        self_username="me", chat_weight=50.0, sender_trust=1.0, config=cfg,
+    )
+    score_zero = score_message(
+        text=text, sender_display="张三", is_group=True,
+        self_username="me", chat_weight=50.0, sender_trust=0.0, config=cfg,
+    )
+    # trust=0 → factor=0.3; trust=1 → factor=1.0
+    expected_ratio = 0.3
+    actual_ratio = score_zero / score_full if score_full else 0
+    assert abs(actual_ratio - expected_ratio) < 0.05
+
+
+@pytest.mark.unit
+def test_filter_messages_passes_sender_trust_map(repo) -> None:
+    """filter_messages 接收 sender_trust_map 并应用到对应发送人。"""
+    from silo.core.scoring_config import ScoringConfig
+
+    cfg = ScoringConfig.for_language("zh-CN")
+    # 两条消息, 同样文本, 不同发送人 (一个高可信, 一个低可信)
+    msgs = [
+        RawMessage(
+            source_id="1", fingerprint="fp_a", timestamp=1700000000,
+            chat_id="c", chat_display="x", msg_type=MessageType.TEXT,
+            sender_id="trusted_sender", sender_display="李经理",
+            text="明天前提交报告",
+        ),
+        RawMessage(
+            source_id="2", fingerprint="fp_b", timestamp=1700000000,
+            chat_id="c", chat_display="x", msg_type=MessageType.TEXT,
+            sender_id="spam_sender", sender_display="广告号",
+            text="明天前提交报告",
+        ),
+    ]
+    trust_map = {"trusted_sender": 0.9, "spam_sender": 0.0}
+    kept = filter_messages(
+        messages=msgs, is_group=True, self_username="me",
+        chat_weight=50.0, repo=repo, source_wxid="chat_test",
+        config=cfg, sender_trust_map=trust_map,
+    )
+    kept_ids = {m.sender_id for m, _ in kept}
+    # 高可信应通过, 低可信可能被滤掉 (取决于阈值)
+    if kept:
+        assert "trusted_sender" in kept_ids

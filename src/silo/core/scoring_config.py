@@ -144,6 +144,13 @@ class ScoringConfig:
     done_delta: float = 3.0
     dismiss_pattern_len: int = 12  # 提取的特征串长度
 
+    # 发送人可信度衰减 (trust_score 0.0=完全不可信, 1.0=完全可信)
+    # 最终分 = 原始分 * (sender_trust_min_factor + (1-min_factor) * trust)
+    # trust=0.0 → factor=0.3 (大幅衰减); trust=1.0 → factor=1.0 (不衰减);
+    # trust=0.5 (默认中性) → factor=0.65
+    sender_trust_min_factor: float = 0.3
+    sender_trust_neutral: float = 0.5  # 默认中性 (无反馈数据)
+
     # 信号正则 (语言相关)
     patterns: SignalPatterns = field(default_factory=chinese_patterns)
 
