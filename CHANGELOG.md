@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🎨 前端体验重构 (信息架构 + 主题色一致性 + 键盘流)
+
+用户反馈"前端做的很差可用性不强而且太粗糙"。审计后发现: 三态/快捷键/
+EmptyState 其实已有, 真实痛点是 3 个: ① 批量工具栏硬编码 midnight 主题色
+(非 midnight 主题下颜色错乱); ② 忽略按钮藏在 ⋯ 菜单里要点两下; ③ 缺单条
+待办的键盘操作。本次重构对症下药。
+
+#### Bug 修复
+
+- **批量工具栏主题色一致性** (`list_renderer._make_batch_bar`)
+  - 原硬编码 `get_palette("midnight")`, light/warm/nord 等主题下批量栏
+    仍是深色 accent, 与浅色界面格格不入
+  - 修复: ListRenderer 缓存 `_last_palette` (render_todos 时更新),
+    `_make_batch_bar` 用缓存色
+  - 2 个回归测试锁住 (LIGHT 主题用 LIGHT.accent / 切换主题 accent 跟着变)
+
+#### 信息架构重做
+
+- **TodoCard 忽略按钮外露** (`widgets/todo_card._build_action_row`)
+  - 原: `[✓ 完成] [stretch] [💬 原文] [⋯]` — 忽略藏在 ⋯ 菜单, 误报处理
+    要点两下
+  - 新: `[✓ 完成] [✕ 忽略] [stretch] [💬 原文] [⋯]` — 忽略与完成并排
+    (对齐 Todoist/TickTick/Things 桌面 todo 标准模式)
+  - 忽略按钮: 幽灵样式 + 红色 hover (误报警示), 新增 `_soften_for_btn`
+    rgba() 半透明色辅助函数
+  - 5 个回归测试锁住 (忽略外露 + 完成 retain + accessibleName + 发信号)
+
+#### 键盘流 (vim 风格单条待办操作)
+
+- **J/K/E/X 快捷键** (`main_window._install_shortcuts` + `list_renderer`)
+  - J: 下移焦点 (clamp 末张) / K: 上移焦点 (clamp 首张)
+  - E: 完成聚焦待办 / X: 忽略聚焦待办
+  - 守卫: 仅在待办 Tab + 搜索框/下拉/编辑框未聚焦时生效 (避免吞字母输入)
+  - ListRenderer 加 `_focused_idx` 状态 + `move_focus`/`act_on_focused`/
+    `focused_todo_id`/`clear_focus` API
+  - 聚焦卡片设 `kb_focused` property, QSS 加 2px accent 焦点环
+  - `ensureWidgetVisible` 自动滚动到聚焦卡片
+  - 10 个单测锁住 (移动/夹紧/空列表 no-op/完成忽略发信号/property 切换)
+
+#### 回归测试
+
+- 新增 17 个 UI 单测 (batch_bar_palette 2 + todo_card_actions 5 +
+  keyboard_nav 10)
+- 全量 **1415 个测试通过**, 0 回归
+
+---
+
 ### 🧠 待办判定智能升级 (根治误报/漏报/标题不准/截止错)
 
 用户反馈"待办判定弱智", 表现为 4 类问题: 误报太多、漏报太多、标题不准、
