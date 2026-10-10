@@ -25,7 +25,7 @@
 
 ---
 
-## 🌟 这是什么?
+## 这是什么?
 
 **思路 Silo** 是一个运行在你电脑上的智能助手。它会:
 
@@ -36,7 +36,7 @@
 
 **核心理念:隐私优先、本地推理、绝不发消息。**
 
-## ✨ 功能特性
+## 功能特性
 
 | 特性 | 说明 |
 |------|------|
@@ -50,7 +50,7 @@
 | 🧩 **可插拔数据源** | 抽象 `DataSource` 接口,内置聊天客户端 + 手动导入,未来扩展邮件/IM |
 | 📦 **开箱即用** | 提供 Windows 安装包与便携版,自动更新,支持国内镜像加速 |
 
-## 🚀 快速开始
+## 快速开始
 
 ### 方式一:下载安装包(推荐普通用户)
 
@@ -84,7 +84,7 @@ python -m silo
 
 详见 [快速开始文档](docs/getting-started.md)。
 
-## 🏗 架构
+## 架构
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -124,7 +124,7 @@ python -m silo
 
 详见 [架构文档](docs/architecture.md)。
 
-## 🧠 LLM 提供方
+## LLM 提供方
 
 | 类型 | 提供方 | 隐私 | 说明 |
 |------|--------|------|------|
@@ -137,7 +137,7 @@ python -m silo
 
 > 启用任何云端 provider 前,应用会**强制弹窗**提醒"消息内容将离开本机",由你显式确认。
 
-## 📖 文档
+## 文档
 
 - [快速开始](docs/getting-started.md)
 - [架构设计](docs/architecture.md)
@@ -146,7 +146,7 @@ python -m silo
 - [故障排查](docs/troubleshooting.md)
 - [更新日志](CHANGELOG.md)
 
-## 🤝 贡献
+## 贡献
 
 欢迎贡献!请先阅读 [贡献指南](CONTRIBUTING.md)。
 
@@ -160,7 +160,7 @@ pip install -e ".[dev]"
 pre-commit install
 ```
 
-## 🗺 路线图
+## 路线图
 
 - [x] Phase 0 — 工程骨架、CI/CD、质量门禁
 - [x] Phase R0 — 抢救修复 (Qt 跨线程/IPC RCE/master key 泄露/供应链 fail-closed)
@@ -178,7 +178,7 @@ pre-commit install
 - LLM 流式输出 + 多模型并发
 - 提醒规则自定义 (用户配置阈值/静默时段)
 
-## ⚖️ 法律与免责
+## 法律与免责
 
 - 本项目以 **AGPL-3.0** 开源
 - 本工具仅用于分析**你自己的**数据。请遵守相关法律法规
@@ -191,6 +191,6 @@ pre-commit install
   带签名与 SHA256 校验, 本仓库仅提供桥接逻辑
 - 详见 [SECURITY.md](SECURITY.md) 与 [免责声明](docs/legal.md)
 
-## 📄 License
+## License
 
 [GNU Affero General Public License v3.0 or later](LICENSE)

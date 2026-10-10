@@ -4,7 +4,7 @@
 
 无论你是想报告 Bug、提议功能、改进文档,还是提交代码,都非常欢迎。
 
-## 📋 快速清单
+## 快速清单
 
 提交代码前,请确认:
 
@@ -15,7 +15,7 @@
 - [ ] commit message 遵循 [Conventional Commits](https://www.conventionalcommits.org/)
 - [ ] 如果是新增功能,先在 [Discussions](https://github.com/silo-assistant/silo/discussions) 讨论过
 
-## 🛠 开发环境搭建
+## 开发环境搭建
 
 ```powershell
 # 1. Fork & 克隆
@@ -40,7 +40,7 @@ mypy
 pytest
 ```
 
-## 🧪 测试
+## 测试
 
 测试分层:
 
@@ -63,7 +63,7 @@ pytest --cov=silo --cov-report=html
 start htmlcov\index.html
 ```
 
-## 🎨 代码风格
+## 代码风格
 
 - **Linter / Formatter**:[Ruff](https://docs.astral.sh/ruff/),配置在 `pyproject.toml`
 - **类型检查**:Mypy strict,不允许 `Any`(除第三方无 stub)
@@ -72,7 +72,7 @@ start htmlcov\index.html
 - **导入**:Ruff isort 自动排序,`silo` 作为 first-party
 - **文档字符串**:Google 风格,公开 API 必须有
 
-## 📝 Commit Message 规范
+## Commit Message 规范
 
 遵循 [Conventional Commits](https://www.conventionalcommits.org/):
 
@@ -98,7 +98,7 @@ feat(llm): 接入 DeepSeek 云端 provider
 Closes #42
 ```
 
-## 🔄 PR 流程
+## PR 流程
 
 1. 从 `main` 切出分支:`feat/your-feature` 或 `fix/issue-42`
 2. 保持小而聚焦的提交(每个 commit 独立可编译)
@@ -106,7 +106,7 @@ Closes #42
 4. CI 全绿后请求 review
 5. Squash merge 到 `main`
 
-## 🏗 架构约定(重要)
+## 架构约定(重要)
 
 - **Core 层不得 import UI 层**(`silo.core` 不能依赖 `silo.ui`)
 - **UI 层通过 Qt 信号槽与后端通信**,禁止后台线程直接操作 UI
@@ -114,7 +114,7 @@ Closes #42
 - **解密相关代码不进本仓库**,通过上游 Rust 二进制 + 本地密钥派生算法
 - **所有路径通过 `platform.paths` 解析**,禁止硬编码绝对路径
 
-## 🐛 报告 Bug
+## 报告 Bug
 
 使用 [Bug Report 模板](.github/ISSUE_TEMPLATE/bug_report.md),请包含:
 
@@ -124,17 +124,17 @@ Closes #42
 - 期望行为 vs 实际行为
 - 日志(脱敏后)
 
-## 💡 提议功能
+## 提议功能
 
 先在 [Discussions](https://github.com/silo-assistant/silo/discussions) 的 "Ideas" 区发帖讨论,
 达成共识后再开 issue。这样避免重复劳动。
 
-## ⚖️ 行为准则
+## 行为准则
 
 参与本项目即代表你同意遵守 [Contributor Covenant 行为准则](CODE_OF_CONDUCT.md)。
 请保持友善、尊重、包容。
 
-## ❓ 有疑问?
+## 有疑问?
 
 - 💬 [GitHub Discussions](https://github.com/silo-assistant/silo/discussions)
 - 📧 私密安全问题:[SECURITY.md](SECURITY.md)
