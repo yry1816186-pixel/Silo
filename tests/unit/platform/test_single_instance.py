@@ -65,7 +65,7 @@ def test_send_command_roundtrip(port: int) -> None:
 def test_send_command_unknown(port: int) -> None:
     """未知命令 (非白名单) 在协议层被拒, 返回错误。
 
-    R0 修复: 旧版返回 "未知命令"; v2 更严格, 非白名单命令直接被丢弃,
+    回归: 旧版返回 "未知命令"; v2 更严格, 非白名单命令直接被丢弃,
     客户端收到 "响应格式错误"。这是更强的安全保证。
     """
     si = SingleInstance(port=port)
@@ -188,7 +188,7 @@ def test_rejects_non_whitelisted_cmd(port: int) -> None:
 
 @pytest.mark.unit
 def test_ping_works_without_handler(port: int) -> None:
-    """R0 修复: PING 是内置命令, 即便用户没注册 handler 也能响应。
+    """回归: PING 是内置命令, 即便用户没注册 handler 也能响应。
 
     这修复了 v1 的死代码: is_running() 发 PING 但没人处理 -> 永远返回 False。
     """

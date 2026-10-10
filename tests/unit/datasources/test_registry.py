@@ -1,4 +1,4 @@
-"""``silo.datasources.registry`` 单元测试 (R3 扩展)。"""
+"""``silo.datasources.registry`` 单元测试。"""
 
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ def test_all_returns_copy(fresh_registry: DataSourceRegistry) -> None:
 
 
 # ===========================================================================
-# R3 新增
+
 # ===========================================================================
 
 
@@ -118,7 +118,7 @@ def test_register_overwrite(fresh_registry: DataSourceRegistry) -> None:
 
 @pytest.mark.unit
 def test_metas_isolates_broken_backend(fresh_registry: DataSourceRegistry) -> None:
-    """R3 修复: metas() 单后端异常隔离 (一个坏插件不拖垮枚举)。"""
+    """回归: metas() 单后端异常隔离 (一个坏插件不拖垮枚举)。"""
     fresh_registry.register("good", _DummySource)
     fresh_registry.register("broken", _BrokenBackend)
     metas = fresh_registry.metas()
@@ -129,7 +129,7 @@ def test_metas_isolates_broken_backend(fresh_registry: DataSourceRegistry) -> No
 
 @pytest.mark.unit
 def test_thread_safe_concurrent_access(fresh_registry: DataSourceRegistry) -> None:
-    """R3 修复: 并发读写不崩 (RLock 保护)。
+    """回归: 并发读写不崩 (RLock 保护)。
 
     v1 的字典无锁, worker 线程注册 + 主线程读会 RuntimeError。
     """

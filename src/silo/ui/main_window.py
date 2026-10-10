@@ -178,7 +178,7 @@ class MainWindow(QMainWindow):
         refresh_btn.clicked.connect(self._on_refresh_clicked)
         h_layout.addWidget(refresh_btn)
 
-        # 设置 (R4 新增)
+        # 设置
         settings_btn = QPushButton("⚙️")
         settings_btn.setFixedWidth(32)
         settings_btn.setToolTip("设置")
@@ -189,7 +189,7 @@ class MainWindow(QMainWindow):
         return header
 
     def _open_settings(self) -> None:
-        """打开设置对话框 (R4 新增)。"""
+        """打开设置对话框。"""
         try:
             from silo.core.config import load_settings, save_settings
             from silo.ui.dialogs.settings import SettingsDialog
@@ -342,7 +342,7 @@ class MainWindow(QMainWindow):
         self._refresh_relay.forward(result)
 
     def closeEvent(self, event: object) -> None:  # noqa: N802
-        """关闭事件 (R4: 支持最小化到托盘)。
+        """关闭事件 (支持最小化到托盘)。
 
         若外层设置了 ``_minimize_to_tray_on_close = True`` (有托盘时),
         关闭窗口 = 隐藏到托盘而非退出应用; 否则正常关闭。

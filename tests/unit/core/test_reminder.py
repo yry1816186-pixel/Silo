@@ -1,4 +1,4 @@
-"""``silo.core.reminder`` 单元测试 (R4 新增)。"""
+"""``silo.core.reminder`` 单元测试。"""
 
 from __future__ import annotations
 

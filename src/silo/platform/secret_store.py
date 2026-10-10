@@ -1,4 +1,4 @@
-"""密钥安全存储 (R5 新增)。
+"""密钥安全存储。
 
 v1 把 passphrase_hex / api_key 明文存在 config.toml 里, 任何能读该文件的
 进程/用户都能拿到 master key, 与"隐私优先"承诺矛盾。

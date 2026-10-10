@@ -167,13 +167,13 @@ def test_filter_messages_returns_scored(repo: Repository) -> None:
 
 
 # ===========================================================================
-# R1 新增: 子串匹配 bug 回归测试
+# 子串匹配 bug 回归测试
 # ===========================================================================
 
 
 @pytest.mark.unit
 def test_at_mention_no_false_positive_on_short_username() -> None:
-    """R1 修复: 用户名 "Li" 不应误匹配 "@Lily"。
+    """回归: 用户名 "Li" 不应误匹配 "@Lily"。
 
     v1 用 ``self_username in target`` (子串), "Li" 会匹配 "Lily"/"Oliver"。
     v2 改为精确等值, 短用户名不再误判。
@@ -239,7 +239,7 @@ def test_at_mention_normalizes_full_width() -> None:
 
 @pytest.mark.unit
 def test_dismiss_pattern_no_false_positive_on_negation(repo: Repository) -> None:
-    """R1 修复: dismiss pattern "提交报告" 不应误杀 "请勿提交报告"。
+    """回归: dismiss pattern "提交报告" 不应误杀 "请勿提交报告"。
 
     v1 用子串匹配, 否定句会误中。v2 用 token 重叠率 < 0.6 不命中。
     """
@@ -315,7 +315,7 @@ def test_english_patterns() -> None:
 
 @pytest.mark.unit
 def test_link_only_tld_coverage() -> None:
-    """R1 修复: v1 的 LINK_ONLY_RE 不匹配 .io/.dev 等新 TLD; v2 已补全。"""
+    """回归: v1 的 LINK_ONLY_RE 不匹配 .io/.dev 等新 TLD; v2 已补全。"""
     # 纯链接应被降权
     score_link = score_message(
         "https://example.io/path",
