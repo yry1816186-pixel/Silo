@@ -1,9 +1,6 @@
 """客户端自动更新。
 
-v1 在服务端有完整的 release workflow 产出 ``latest.yml`` + Ed25519 签名,
-但**客户端没有任何代码消费它们** —— README 宣传的"自动更新"完全是空头支票。
-
-v2 实现轻量 updater:
+消费服务端 release workflow 产出的 ``latest.yml`` + Ed25519 签名:
     1. :func:`check_for_updates` 从 GitHub Releases 拉 ``latest.yml``
     2. Ed25519 验签 (用 ``latest.sig`` 校验 manifest 完整性)
     3. :func:`apply_update` 下载新安装包到临时目录

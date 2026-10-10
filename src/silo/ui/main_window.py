@@ -1,4 +1,4 @@
-"""主窗口 (替代原项目 tkinter widget)。
+"""主窗口。
 
 PySide6 实现:
 - 卡片式待办列表 (可滚动)
@@ -7,13 +7,13 @@ PySide6 实现:
 - 顶部工具栏 (刷新 / 主题切换 / 设置 / 关闭)
 - 系统托盘集成
 
-线程模型 (v2 修复):
+线程模型:
     UI 严格只在主线程操作。后台线程 (如调度器) **绝不**直接调用 widget 方法。
     旧版直接把 ``scheduler.on_refreshed = window.on_refresh_finished`` 连起来,
     导致调度器线程跨线程改 QLayout/QLabel, 引发随机 Qt 崩溃
     (``QObject::setParent`` 断言 / 堆损坏)。
 
-    v2 通过一个 ``QSignalRelay`` 中转对象暴露 ``Signal``,
+    通过一个 ``QSignalRelay`` 中转对象暴露 ``Signal``,
     调度器线程调用 ``relay.forward(result)`` (普通 Python 方法),
     Qt 自动以 :class:`Qt.ConnectionType.QueuedConnection` 跨线程
     把投递 marshal 回主线程, 在主线程触发 ``relayed`` 信号,
