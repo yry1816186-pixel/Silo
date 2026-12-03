@@ -4,83 +4,64 @@
 
 **本地优先的智能事务助手**
 
-让本地大模型读懂你的消息流,自动提取待办、文件与会话摘要,桌面常驻提醒。
-数据全程不出本机(除非你显式启用云端)。
+把聊天流里真正要你处理的事捞出来——待办、待收的文件、需要回的话。
+推理在你自己的机器上完成，消息内容不出本机。
 
-[![CI](https://img.shields.io/github/actions/workflow/status/silo-assistant/silo/ci.yml?branch=main&label=CI&logo=github)](docs/actions)
+[![CI](https://github.com/yry1816186-pixel/Silo/actions/workflows/ci.yml/badge.svg)](https://github.com/yry1816186-pixel/Silo/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://docs.astral.sh/ruff/)
-[![Coverage](https://img.shields.io/badge/coverage-target%20%3E%3D80%25-green.svg)](tests/)
-
-[功能特性](#-功能特性) ·
-[快速开始](#-快速开始) ·
-[架构](#-架构) ·
-[LLM 提供方](#-llm-提供方) ·
-[文档](#-文档) ·
-[贡献](#-贡献) ·
-[路线图](#-路线图)
 
 </div>
 
 ---
 
-## 这是什么?
+## 现状
 
-**思路 Silo** 是一个运行在你电脑上的智能助手。它会:
+写清楚，免得读的人误判：
 
-1. **增量读取**你授权的数据源(默认支持本地聊天客户端的数据,可选手动物理导入)
-2. 用**本地大模型**(Ollama)在**你自己的机器上**推理,提取真正需要你去做的待办、待处理的文件、会话摘要
-3. 在桌面常驻一个**轻量悬浮窗 + 系统托盘**,重要事项主动提醒
-4. 通过**反馈学习** —— 你点"忽略"或"完成",它会调整权重,越用越懂你
+- 个人项目，版本 2.0.0。**没有预编译安装包**，当前只能从源码运行。
+- 没有外部用户，没有遥测，没有云端服务。
+- 已实现：数据源插件化、LLM 网关（错误分类 / 重试 / token 预算 / PII 脱敏 / prompt 版本化）、桌面端（悬浮窗、托盘、原生通知、设置向导）、本地 SQLite 存储、反馈学习。
+- 未实现：邮件与 IM 数据源、macOS/Linux 安装包、移动端。
 
-**核心理念:隐私优先、本地推理、绝不发消息。**
+## 它解决什么问题
 
-## 功能特性
+群聊和私聊里散落着「周五前给我」「文件在群里」「这个你回一下」。
+它们不会被任何待办工具接住，因为没人愿意手动录一遍。
 
-| 特性 | 说明 |
-|------|------|
-| 🔒 **隐私优先** | 默认全程本地。LLM 推理在你机器上完成,消息内容不发送到任何服务器 |
-| 🧠 **本地 LLM** | 基于 Ollama 自动检测,一键引导拉取模型;可选启用云端 API(DeepSeek/Qwen/GLM/Kimi) |
-| 🎯 **智能提取** | 规则层粗筛 + LLM 语义判断双层机制,重要度评分过滤噪声,宁可漏判绝不误判 |
-| 📋 **待办管理** | 自动去重、老化、优先级标注;支持完成/忽略/查看原文 |
-| 📎 **文件提醒** | 自动识别群文件/接收文件,提示你处理 |
-| 🪟 **桌面常驻** | PySide6 悬浮窗 + 系统托盘 + 原生通知,深色/浅色/午夜三套主题 |
-| 🔄 **反馈学习** | 你忽略/完成的模式会被记住,后续降权,越用越精准 |
-| 🧩 **可插拔数据源** | 抽象 `DataSource` 接口,内置聊天客户端 + 手动导入,未来扩展邮件/IM |
-| 📦 **开箱即用** | 提供 Windows 安装包与便携版,自动更新,支持国内镜像加速 |
+Silo 的做法是：只读增量、本地推理、桌面提醒。
+重要事项浮出来，其余留在原地——它不接管你的聊天工具，也不替你回话。
+
+## 设计取舍
+
+| 选择 | 放弃 | 原因 |
+|------|------|------|
+| 本地推理优先 | 效果上限 | 消息内容不出机器，是这类工具能被接受的前提 |
+| 规则层先粗筛，模型再判断 | 召回率 | 全量送进模型，成本与延迟都不可接受；宁可漏判也不误判 |
+| 只读、不发消息 | 自动化闭环 | 代发消息的错误由用户承担，产品没资格替用户决定 |
+| 数据源做成插件 | 开箱覆盖面 | 每个平台的消息格式与合规边界都不同，耦合进核心会一起烂 |
 
 ## 快速开始
 
-### 方式一:下载安装包(推荐普通用户)
-
-前往 [Releases](https://github.com/silo-assistant/silo/releases) 下载最新版:
-
-- **`Silo-Setup-x.y.z.exe`** — 安装版(推荐,带自动更新)
-- **`Silo-Portable-x.y.z.zip`** — 便携版(解压即用)
-
-> 🇨🇳 国内访问 GitHub 慢?Releases 页面同时提供阿里云/USTC 镜像下载链接。
-
-### 方式二:从源码运行(开发者)
+从源码运行（Python 3.11+）：
 
 ```powershell
-# 1. 克隆
-git clone https://github.com/silo-assistant/silo.git
-cd silo
+git clone https://github.com/yry1816186-pixel/Silo.git
+cd Silo
 
-# 2. 创建虚拟环境
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
-# 3. 安装(含开发依赖)
 pip install -e ".[dev]"
 
-# 4. 首次运行 —— 初始化向导会引导你完成配置
+# 首次运行：初始化向导会引导你选数据源、配本地模型
 python -m silo init
 
-# 5. 启动
+# 启动
 python -m silo
 ```
+
+没有本地模型也能启动：界面与规则层可用，语义提取会如实提示「未配置模型」而不是假装成功。
 
 详见 [快速开始文档](docs/getting-started.md)。
 
@@ -116,11 +97,12 @@ python -m silo
 └─────────────────────────────────────────────────────────────┘
 ```
 
-**关键设计原则:**
-- **Core 层零 UI 依赖**,所有业务逻辑可独立测试
-- **数据源可插拔**,聊天客户端只是其中一个后端,通过 `DataSource` 抽象接口隔离
-- **解密层与解密代码分离**,密钥派生算法内置,但具体的内存扫描/偏移由上游 Rust 项目提供(本仓库不含解密代码,降低法律风险)
-- **LLM 通过 LiteLLM 统一抽象**,切换 provider 零代码改动
+关键设计原则：
+
+- **Core 层零 UI 依赖**，业务逻辑可脱离界面测试
+- **数据源可插拔**，聊天客户端只是其中一个后端，由 `DataSource` 接口隔离
+- **解密层与解密代码分离**，密钥派生算法在本仓库，内存扫描/偏移由上游 Rust 项目提供
+- **LLM 走 LiteLLM 统一抽象**，换 provider 不改业务代码
 
 详见 [架构文档](docs/architecture.md)。
 
@@ -128,14 +110,22 @@ python -m silo
 
 | 类型 | 提供方 | 隐私 | 说明 |
 |------|--------|------|------|
-| **本地**(默认) | Ollama | ✅ 全程本机 | 自动检测本地服务,一键引导拉取 `qwen2.5` |
-| 本地 | LM Studio | ✅ 全程本机 | OpenAI 兼容端点 |
-| **云端**(可选) | DeepSeek | ⚠️ 数据出本机 | 性价比最高,启用时强制弹窗提示 |
-| 云端 | Qwen / 通义千问 | ⚠️ 数据出本机 | 阿里 DashScope |
-| 云端 | GLM / 智谱 | ⚠️ 数据出本机 | Z.AI |
-| 云端 | Moonshot / Kimi | ⚠️ 数据出本机 | 长上下文优势 |
+| 本地（默认） | Ollama | 全程本机 | 自动检测本地服务，引导拉取 `qwen2.5` |
+| 本地 | LM Studio | 全程本机 | OpenAI 兼容端点 |
+| 云端（可选） | DeepSeek | 数据出本机 | 启用时强制弹窗提示 |
+| 云端 | Qwen / 通义千问 | 数据出本机 | 阿里 DashScope |
+| 云端 | GLM / 智谱 | 数据出本机 | Z.AI |
+| 云端 | Moonshot / Kimi | 数据出本机 | 长上下文 |
 
-> 启用任何云端 provider 前,应用会**强制弹窗**提醒"消息内容将离开本机",由你显式确认。
+启用任何云端 provider 前，应用会强制弹窗说明「消息内容将离开本机」，由你显式确认。
+
+## 数据与隐私边界
+
+- 本项目**只处理你自己的数据**，请遵守所在地法律法规。
+- 本仓库包含 SQLCipher 标准密码学**验证原语**（PBKDF2-HMAC-SHA512 密钥派生 + 页 1 HMAC 比对，见 `key_provider.py`），仅用于校验用户自备的 master key 是否正确。
+- 本仓库**不含**进程注入、内存扫描，也不含针对聊天客户端本身的逆向代码。master key 必须由用户自行使用开源工具从自己的进程获取后提供。
+- 解密由上游开源 Rust 项目的预编译二进制完成，带签名与 SHA256 校验，本仓库只提供桥接。
+- 详见 [SECURITY.md](SECURITY.md) 与 [免责声明](docs/legal.md)。
 
 ## 文档
 
@@ -146,50 +136,37 @@ python -m silo
 - [故障排查](docs/troubleshooting.md)
 - [更新日志](CHANGELOG.md)
 
+## 已完成与未完成
+
+已完成：
+
+- 安全硬化：Qt 跨线程与 IPC 提权、master key 泄露路径、供应链 fail-closed
+- 领域层重构：评分配置、截止日期解析、反馈学习器
+- LLM 层：错误分类 + 重试 + 流式 + token 预算 + PII 脱敏 + prompt 版本化 + golden set 评测
+- 数据源插件化：entry_points 发现、应用自动识别与版本检测、密钥向导
+- 桌面端：托盘、原生通知、设置对话框、初始化向导、上下文查看器
+- 工程：CI、pre-commit、分层单测（core / datasources / llm / platform / scheduler）、打包脚本
+
+未完成：
+
+- 邮件（IMAP）与更多 IM 数据源
+- macOS / Linux 原生通知与安装包
+- 移动端伴侣
+- 提醒规则自定义（阈值、静默时段）
+
 ## 贡献
 
-欢迎贡献!请先阅读 [贡献指南](CONTRIBUTING.md)。
+欢迎提 issue 与 PR，请先读 [贡献指南](CONTRIBUTING.md)。
 
-- 🐛 [报告 Bug](https://github.com/silo-assistant/silo/issues/new?template=bug_report.md)
-- ✨ [提议功能](https://github.com/silo-assistant/silo/issues/new?template=feature_request.md)
-- 💬 [参与讨论](https://github.com/silo-assistant/silo/discussions)
+- [报告问题](https://github.com/yry1816186-pixel/Silo/issues/new?template=bug_report.md)
+- [提议功能](https://github.com/yry1816186-pixel/Silo/issues/new?template=feature_request.md)
 
-开发前请安装 pre-commit hooks:
+开发前装好 pre-commit：
+
 ```powershell
 pip install -e ".[dev]"
 pre-commit install
 ```
-
-## 路线图
-
-- [x] Phase 0 — 工程骨架、CI/CD、质量门禁
-- [x] Phase R0 — 抢救修复 (Qt 跨线程/IPC RCE/master key 泄露/供应链 fail-closed)
-- [x] Phase R1 — Domain 重构 (ScoringConfig/DueDateParser/FeedbackLearner v2/子串 bug 修复)
-- [x] Phase R2 — LLM 层重做 (LLMGateway 错误分类+重试+流式+token 预算/PII 脱敏/prompt 版本化/golden set eval)
-- [x] Phase R3 — 数据源插件化 (entry_points 发现/WeChat 自动发现+版本检测+密钥向导/manual mtime 缓存)
-- [x] Phase R4 — UI 补齐 (系统托盘/原生通知/设置对话框/初始化向导/上下文查看器/ReminderService)
-- [x] Phase R5 — 平台与分发 (客户端自动更新/崩溃报告/keyring 密钥链/CLI 增强)
-- [x] Phase R6 — 质量/文档/发布 (E2E 测试/版本号 2.0.0/CHANGELOG)
-
-**未来规划:**
-- 邮件数据源 (IMAP) / Telegram / 更多 IM 集成
-- macOS / Linux 原生通知 + 安装包
-- 移动端伴侣
-- LLM 流式输出 + 多模型并发
-- 提醒规则自定义 (用户配置阈值/静默时段)
-
-## 法律与免责
-
-- 本项目以 **AGPL-3.0** 开源
-- 本工具仅用于分析**你自己的**数据。请遵守相关法律法规
-- **关于加密数据读取**: 本仓库包含 SQLCipher 标准密码学**验证原语**
-  (PBKDF2-HMAC-SHA512 密钥派生 + 页 1 HMAC 比对, 在 `key_provider.py`),
-  用于校验用户自备的 master key 是否正确。本仓库**不含**进程注入、内存扫描
-  或任何针对微信客户端本身的逆向代码 —— master key 必须由用户自行使用
-  开源工具 (如 `wx_key`) 从自己的进程获取后提供给 silo
-- 解密本身由上游开源 Rust 项目 (如 `wechat-decrypt`) 的预编译二进制完成,
-  带签名与 SHA256 校验, 本仓库仅提供桥接逻辑
-- 详见 [SECURITY.md](SECURITY.md) 与 [免责声明](docs/legal.md)
 
 ## License
 
