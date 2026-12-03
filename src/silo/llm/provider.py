@@ -190,7 +190,7 @@ class LiteLLMProvider(LLMProviderBase):
         max_tokens: int = 600,
         timeout: int = 120,
     ) -> ChatResponse:
-        """调用 LiteLLM 发送聊天请求 (R2: 用细化错误类型)。"""
+        """调用 LiteLLM 发送聊天请求 (细化错误类型)。"""
         # 隐私守门: 云端必须已确认
         if self.config.is_cloud and not self.config.cloud_confirmed:
             msg = "云端 LLM provider 未确认 (需用户明确同意数据出本机)"

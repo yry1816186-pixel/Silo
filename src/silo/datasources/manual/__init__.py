@@ -5,8 +5,6 @@
 - 不愿/不能使用自动化数据源的用户
 - 测试与演示
 - 数据迁移场景
-
-Phase 2 实现。
 """
 
 from __future__ import annotations

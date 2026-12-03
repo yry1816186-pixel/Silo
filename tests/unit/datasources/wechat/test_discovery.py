@@ -1,4 +1,4 @@
-"""``silo.datasources.wechat.discovery`` 单元测试 (R3 新增)。"""
+"""``silo.datasources.wechat.discovery`` 单元测试。"""
 
 from __future__ import annotations
 

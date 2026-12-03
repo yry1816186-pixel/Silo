@@ -1,4 +1,4 @@
-"""LLM 错误分类 (R2 新增)。
+"""LLM 错误分类。
 
 v1 的 :class:`LLMError` 是个"黑洞异常": 把 RateLimitError / Timeout /
 AuthenticationError / ContextWindowExceedError 全部塞进同一个类型,

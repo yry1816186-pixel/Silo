@@ -1,4 +1,4 @@
-"""反馈学习层 (R1 重做)。
+"""反馈学习层。
 
 v2 改进:
 1. **按发送人维度学习** (而非仅会话维度): 同一个群里 A 发的广告噪音不应该
@@ -120,7 +120,7 @@ def record_done(
 
 
 def undo_dismiss(repo: Repository, todo_id: int) -> bool:
-    """撤销一次忽略 (R1 新增): 恢复 OPEN + 反向调权重。
+    """撤销一次忽略: 恢复 OPEN + 反向调权重。
 
     v1 缺这个 API: 误点忽略后权重永久 -5, 无法恢复。
 
@@ -142,7 +142,7 @@ def undo_dismiss(repo: Repository, todo_id: int) -> bool:
 
 
 def undo_done(repo: Repository, todo_id: int) -> bool:
-    """撤销一次完成 (R1 新增)。"""
+    """撤销一次完成。"""
     todo = repo.get_todo(todo_id)
     if todo is None or todo.status != TodoStatus.DONE:
         return False
@@ -158,7 +158,7 @@ def undo_done(repo: Repository, todo_id: int) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# 按发送人维度的反馈画像 (R1 新增)
+# 按发送人维度的反馈画像
 # ---------------------------------------------------------------------------
 
 

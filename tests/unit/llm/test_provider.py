@@ -115,7 +115,7 @@ def test_chat_success() -> None:
 
 @pytest.mark.llm
 def test_chat_litellm_failure() -> None:
-    """LiteLLM 调用失败抛 LLMError (R2: 错误分类后, network error 归为 ProviderUnavailableError)。
+    """LiteLLM 调用失败抛 LLMError (错误分类后, network error 归为 ProviderUnavailableError)。
 
     标 llm: import litellm 触发网络探测, 无网环境不稳定。
     """

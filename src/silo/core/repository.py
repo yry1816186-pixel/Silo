@@ -402,7 +402,7 @@ class Repository:
         within_seconds: float = 86400,
         limit: int = 50,
     ) -> list[Todo]:
-        """查询即将到期 (R1 新增, 供 ReminderService 用)。
+        """查询即将到期 (供 ReminderService 用)。
 
         返回所有 OPEN 且 due_at 在 [now, now+within_seconds] 区间的待办,
         按 due_at 升序。
@@ -419,7 +419,7 @@ class Repository:
         return [_row_to_todo(r) for r in rows]
 
     def overdue_todos(self, *, limit: int = 50) -> list[Todo]:
-        """查询已过期但 OPEN 的待办 (R1 新增)。"""
+        """查询已过期但 OPEN 的待办。"""
         now = time.time()
         with self._tx() as c:
             rows = c.execute(

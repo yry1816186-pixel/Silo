@@ -258,7 +258,6 @@ def check_for_updates() -> str | None:
         最新版本号; 与当前一致返回 None。
     """
     # TODO: 通过 GitHub API 查询 latest release
-    # Phase 2 占位, Phase 6 完善
     return None
 
 

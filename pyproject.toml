@@ -32,7 +32,7 @@ classifiers = [
     "Natural Language :: English",
 ]
 
-# 运行时核心依赖 (Phase 0 先锁定;后续 Phase 按需追加)
+# 运行时核心依赖
 dependencies = [
     # --- 配置与数据模型 ---
     "pydantic>=2.7",

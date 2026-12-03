@@ -100,7 +100,7 @@ class WeChatDataSource(AbstractDataSource):
     # ---- 健康检查 ----
 
     def health_check(self) -> HealthReport:
-        """检查数据源是否可用 (R3: 增强诊断 - 微信运行状态/版本/密钥验证)。"""
+        """检查数据源是否可用 (增强诊断: 微信运行状态/版本/密钥验证)。"""
         details: dict[str, Any] = {}
 
         # 1. db_dir 检查
@@ -123,7 +123,7 @@ class WeChatDataSource(AbstractDataSource):
             )
         details["db_dir"] = self.db_dir
 
-        # 2. 微信安装/运行状态 (R3 新增)
+        # 2. 微信安装/运行状态
         try:
             from silo.datasources.wechat.discovery import discover
 
@@ -135,7 +135,7 @@ class WeChatDataSource(AbstractDataSource):
         except Exception:
             log.debug("微信发现失败 (非致命)", exc_info=True)
 
-        # 3. passphrase 检查 + 验证 (R3 新增)
+        # 3. passphrase 检查 + 验证
         if not self.passphrase_hex:
             return HealthReport(
                 status=HealthStatus.WARNING,

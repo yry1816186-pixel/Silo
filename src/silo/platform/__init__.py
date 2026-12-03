@@ -2,9 +2,9 @@
 
 - :mod:`paths` — 跨平台路径解析 (唯一路径来源)
 - :mod:`single_instance` — 单实例锁 + IPC 命令通道
-- :mod:`autostart` — 开机自启 (Phase 4)
-- :mod:`tray` — 系统托盘 (Phase 5)
-- :mod:`notifications` — 原生通知 (Phase 5)
+- :mod:`autostart` — 开机自启
+- :mod:`tray` — 系统托盘
+- :mod:`notifications` — 原生通知
 """
 
 from __future__ import annotations

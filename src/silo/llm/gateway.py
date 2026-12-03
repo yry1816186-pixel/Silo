@@ -1,4 +1,4 @@
-"""LLM Gateway (R2 新增) — 包装底层 provider, 提供企业级可靠性。
+"""LLM Gateway — 包装底层 provider, 提供企业级可靠性。
 
 v1 直接用 :class:`LiteLLMProvider`, 存在大量可靠性缺陷:
     - 单次失败即放弃整个 chat, 无重试/退避
@@ -69,7 +69,7 @@ class GatewayConfig:
     enable_pii_redaction: bool = True
     #: 上下文超长时自动缩减消息条数的因子
     context_shrink_factor: float = 0.5
-    #: 并发上限 (R2 暂未用, R3 的 analyzer 异步化时启用)
+    #: 并发上限 (暂未用, analyzer 异步化时启用)
     max_concurrency: int = 4
 
 
@@ -334,7 +334,7 @@ class LLMGateway:
         msg = "LLM 调用失败 (重试用尽)"
         raise LLMError(msg, provider=self.config.provider.value)
 
-    # ---- 流式 (R3 analyzer 异步化时启用) ----
+    # ---- 流式 (analyzer 异步化时启用) ----
 
     def chat_stream(
         self,

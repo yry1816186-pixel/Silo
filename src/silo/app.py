@@ -166,7 +166,7 @@ def run_app(settings: SiloSettings | None = None) -> int:
         elif action == "dismiss":
             record_todo_dismiss_by_id(repo, todo_id)
         elif action == "view":
-            # R4 实现: 打开上下文查看器
+            # 打开上下文查看器
             todo = repo.get_todo(todo_id)
             if todo is not None:
                 try:

@@ -1,4 +1,4 @@
-"""主窗口 (替代原项目 tkinter widget)。
+"""主窗口。
 
 PySide6 实现:
 - 卡片式待办列表 (可滚动)
@@ -7,13 +7,13 @@ PySide6 实现:
 - 顶部工具栏 (刷新 / 主题切换 / 设置 / 关闭)
 - 系统托盘集成
 
-线程模型 (v2 修复):
+线程模型:
     UI 严格只在主线程操作。后台线程 (如调度器) **绝不**直接调用 widget 方法。
     旧版直接把 ``scheduler.on_refreshed = window.on_refresh_finished`` 连起来,
     导致调度器线程跨线程改 QLayout/QLabel, 引发随机 Qt 崩溃
     (``QObject::setParent`` 断言 / 堆损坏)。
 
-    v2 通过一个 ``QSignalRelay`` 中转对象暴露 ``Signal``,
+    通过一个 ``QSignalRelay`` 中转对象暴露 ``Signal``,
     调度器线程调用 ``relay.forward(result)`` (普通 Python 方法),
     Qt 自动以 :class:`Qt.ConnectionType.QueuedConnection` 跨线程
     把投递 marshal 回主线程, 在主线程触发 ``relayed`` 信号,
@@ -178,7 +178,7 @@ class MainWindow(QMainWindow):
         refresh_btn.clicked.connect(self._on_refresh_clicked)
         h_layout.addWidget(refresh_btn)
 
-        # 设置 (R4 新增)
+        # 设置
         settings_btn = QPushButton("⚙️")
         settings_btn.setFixedWidth(32)
         settings_btn.setToolTip("设置")
@@ -189,7 +189,7 @@ class MainWindow(QMainWindow):
         return header
 
     def _open_settings(self) -> None:
-        """打开设置对话框 (R4 新增)。"""
+        """打开设置对话框。"""
         try:
             from silo.core.config import load_settings, save_settings
             from silo.ui.dialogs.settings import SettingsDialog
@@ -342,7 +342,7 @@ class MainWindow(QMainWindow):
         self._refresh_relay.forward(result)
 
     def closeEvent(self, event: object) -> None:  # noqa: N802
-        """关闭事件 (R4: 支持最小化到托盘)。
+        """关闭事件 (支持最小化到托盘)。
 
         若外层设置了 ``_minimize_to_tray_on_close = True`` (有托盘时),
         关闭窗口 = 隐藏到托盘而非退出应用; 否则正常关闭。

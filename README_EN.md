@@ -23,7 +23,7 @@ All data stays on your machine (unless you explicitly enable cloud).
 
 ---
 
-## 🌟 What is it?
+## What is it?
 
 **Silo** is an intelligent assistant that runs on your computer. It:
 
@@ -38,7 +38,7 @@ All data stays on your machine (unless you explicitly enable cloud).
 
 **Core principles: privacy-first, local inference, never sends messages.**
 
-## ✨ Features
+## Features
 
 - 🔒 **Privacy-first** — fully local by default. LLM inference happens on your
   machine; message content is never sent to any server
@@ -58,7 +58,7 @@ All data stays on your machine (unless you explicitly enable cloud).
 - 📦 **Out of the box** — Windows installer & portable builds, auto-update,
   China-mirror acceleration
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Option A: Download installer (recommended)
 
@@ -78,7 +78,7 @@ python -m silo init    # first-run wizard
 python -m silo         # start
 ```
 
-## 🏗 Architecture
+## Architecture
 
 See [architecture docs](docs/architecture.md). Key design:
 
@@ -89,7 +89,7 @@ See [architecture docs](docs/architecture.md). Key design:
   no decryption code, reducing legal risk)
 - **LLM via LiteLLM** — switch providers with zero code changes
 
-## 🧠 LLM Providers
+## LLM Providers
 
 | Type | Provider | Privacy | Notes |
 |------|----------|---------|-------|
@@ -102,7 +102,7 @@ See [architecture docs](docs/architecture.md). Key design:
 
 Enabling any cloud provider requires an explicit confirmation dialog.
 
-## 🤝 Contributing
+## Contributing
 
 Contributions welcome! See [CONTRIBUTING.md](CONTRIBUTING.md). Install hooks:
 ```powershell
@@ -110,7 +110,7 @@ pip install -e ".[dev]"
 pre-commit install
 ```
 
-## 🗺 Roadmap
+## Roadmap
 
 - [x] Phase 0 — skeleton, CI/CD, quality gates
 - [ ] Phase 1 — Core layer
@@ -120,7 +120,7 @@ pre-commit install
 - [ ] Phase 5 — PySide6 UI
 - [ ] Phase 6 — Distribution
 
-## ⚖️ Legal
+## Legal
 
 - Licensed under **AGPL-3.0-or-later**
 - Use only to analyze **your own** data; comply with applicable laws

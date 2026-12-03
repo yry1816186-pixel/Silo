@@ -1,9 +1,6 @@
-"""首次运行初始化向导 (R4 新增)。
+"""首次运行初始化向导。
 
-v1 的 ``cmd_init`` 只打印 "[骨架] 初始化向导将在 Phase 5 完善" 就退出,
-README 却宣传"首次运行向导会引导你完成配置"。
-
-v2 实现 :class:`OnboardingWizard` (QWizard):
+:class:`OnboardingWizard` (QWizard) 步骤:
     1. 欢迎 + 隐私声明
     2. 数据源选择 (微信自动发现 / 手动导入 / 跳过)
     3. LLM 配置 (Ollama 检测 / 云端 provider 选择 + 确认)

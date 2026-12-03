@@ -34,7 +34,7 @@ a = Analysis(
         "PySide6.QtWidgets",
         # zstandard
         "zstandard",
-        # 本项目所有子模块 (R0-R6 全量, 确保 PyInstaller 识别)
+        # 本项目所有子模块 (全量, 确保 PyInstaller 识别)
         "silo.core",
         "silo.core.config",
         "silo.core.models",

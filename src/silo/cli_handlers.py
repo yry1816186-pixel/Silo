@@ -31,7 +31,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_init(args: argparse.Namespace) -> int:
-    """``silo init`` — 首次运行初始化向导 (R4 实现)。
+    """``silo init`` — 首次运行初始化向导。
 
     有 GUI 环境启动 QWizard 向导; headless/无显示环境退回到交互式文本提示。
     """
@@ -605,7 +605,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         print("已取消")
         return 0
     except ImportError:
-        print("⚠ 更新器未实现 (R5 阶段补齐), 请前往 Releases 手动下载:")
+        print("⚠ 更新器未实现, 请前往 Releases 手动下载:")
         print("  https://github.com/silo-assistant/silo/releases")
         return 0
     except Exception as e:

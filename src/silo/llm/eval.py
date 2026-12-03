@@ -1,4 +1,4 @@
-"""LLM 评测集 (R2 新增) — prompt 即产品, 必须有 golden set 回归。
+"""LLM 评测集 — prompt 即产品, 必须有 golden set 回归。
 
 用法::
 

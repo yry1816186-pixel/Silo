@@ -1,4 +1,4 @@
-"""生成 Silo 应用图标 (R6 补齐)。
+"""生成 Silo 应用图标。
 
 生成一个带 "S" 字母的盾牌图标, 多尺寸 (16/32/48/64/128/256),
 保存为 installer/silo.ico (Inno Setup + PyInstaller 都需要)。
