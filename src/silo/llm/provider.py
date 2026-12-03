@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from silo.core.config import LLMConfig, LLMProvider
+from silo.llm.errors import LLMError as _BaseLLMError
 
 log = logging.getLogger(__name__)
 
@@ -48,8 +49,13 @@ class ChatResponse:
     usage: dict[str, int] | None = None  # prompt_tokens / completion_tokens
 
 
-class LLMError(RuntimeError):
-    """LLM 调用错误。"""
+class LLMError(_BaseLLMError):
+    """LLM 调用错误。
+
+    继承 errors.LLMError, 以便统一 provider / cause 字段:
+    历史上这里重复定义了一个裸 RuntimeError 子类, 导致 (1) 传 provider= 直接 TypeError,
+    (2) 捕获 errors.LLMError 的调用方漏掉这里抛出的异常。
+    """
 
 
 class LLMNotConfiguredError(LLMError):

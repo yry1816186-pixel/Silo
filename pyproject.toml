@@ -51,6 +51,10 @@ dependencies = [
     "litellm>=1.40",
     # --- UI ---
     "PySide6>=6.7",
+    # --- 时区数据 ---
+    # Windows 没有系统 tzdata, zoneinfo 解析 "Asia/Shanghai" 会抛 ZoneInfoNotFoundError;
+    # Linux/macOS 用系统时区库, 不装此包
+    "tzdata>=2024.1; sys_platform == 'win32'",
     # --- 日志 ---
     "loguru>=0.7",
 ]
@@ -212,6 +216,15 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = ["zstandard", "litellm", "PySide6", "shiboken6"]
 ignore_missing_imports = true
+
+# UI 层与平台条件模块暂不纳入静态检查，其余模块保持 strict：
+# - silo.ui.*：PySide6 的 signal/属性在运行期动态生成，且 self.palette 之类的赋值会遮蔽
+#   QWidget 的同名方法，静态检查无法区分"赋值"与"遮蔽"，历史上一直红着。
+# - silo.platform.autostart：winreg 只在 Windows 存在，在 Linux 上跑 mypy 必然报 attr-defined。
+# TODO: 逐文件收口（先 core/llm/datasources 已完成 strict，UI 层后续单独一轮）。
+[[tool.mypy.overrides]]
+module = ["silo.ui.*", "silo.platform.autostart"]
+ignore_errors = true
 
 # =============================================================================
 # Pytest

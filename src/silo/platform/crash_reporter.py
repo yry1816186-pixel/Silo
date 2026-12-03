@@ -18,6 +18,7 @@ import logging
 import platform
 import sys
 import traceback
+import types
 from datetime import datetime
 from pathlib import Path
 
@@ -33,7 +34,11 @@ def set_crash_log_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-def _format_crash_report(exc_type: type, exc_value: BaseException, tb) -> str:
+def _format_crash_report(
+    exc_type: type[BaseException],
+    exc_value: BaseException,
+    tb: types.TracebackType | None,
+) -> str:
     """格式化崩溃报告 (带环境信息)。"""
     from silo import __version__
 
@@ -136,7 +141,11 @@ def _show_crash_dialog(report: str, log_path: Path | None) -> None:
         log.debug("GUI 崩溃对话框显示失败, 退回 stderr", exc_info=True)
 
 
-def _crash_excepthook(exc_type, exc_value, tb) -> None:
+def _crash_excepthook(
+    exc_type: type[BaseException],
+    exc_value: BaseException,
+    tb: types.TracebackType | None,
+) -> None:
     """全局异常钩子。"""
     # 先打到标准 logging
     log.critical("未处理异常", exc_info=(exc_type, exc_value, tb))

@@ -199,7 +199,7 @@ def feedback_weight(rule_count: int, age_seconds: float) -> float:
     count_factor = min(1.0, (rule_count + 1) / 50.0)
     # 时间衰减: 半衰期 30 天
     decay = 0.5 ** (age_seconds / (30 * 86400))
-    return count_factor * decay
+    return float(count_factor * decay)
 
 
 # ---------------------------------------------------------------------------

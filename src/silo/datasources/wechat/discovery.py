@@ -28,6 +28,10 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+# 平台判定的显式布尔: 直接写 sys.platform != "win32" 会让 mypy 在非 Windows 上
+# 把后续分支判成 unreachable (CI 在 Linux 跑类型检查), 这里用变量避免字面量收窄。
+_IS_WINDOWS: bool = sys.platform == "win32"
+
 
 class WeChatVersion(StrEnum):
     """微信大版本 (schema 差异显著)。"""
@@ -111,7 +115,7 @@ _WIN_V3_DATA_DIRS = [
 
 def _win_detect_install_dir() -> tuple[Path | None, WeChatVersion]:
     """通过注册表找 Weixin.exe 安装路径 (Windows)。"""
-    if sys.platform != "win32":
+    if not _IS_WINDOWS:
         return None, WeChatVersion.UNKNOWN
     try:
         for key in _WIN_REGISTRY_KEYS:
@@ -143,7 +147,7 @@ def _win_detect_install_dir() -> tuple[Path | None, WeChatVersion]:
 
 def _win_is_running() -> bool:
     """检测 Weixin.exe / WeChat.exe 是否在运行 (Windows)。"""
-    if sys.platform != "win32":
+    if not _IS_WINDOWS:
         return False
     try:
         r = subprocess.run(

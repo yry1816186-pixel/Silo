@@ -25,7 +25,7 @@ import random
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from silo.llm.budget import TokenBudget, TokenUsage
 from silo.llm.errors import (
@@ -225,7 +225,7 @@ class LLMGateway:
 
         # 3. 重试循环
         cfg = self.gateway_config
-        params = {
+        params: dict[str, Any] = {
             "temperature": temperature if temperature is not None else self.config.temperature,
             "max_tokens": max_tokens,
             "timeout": timeout if timeout is not None else self.config.timeout_seconds,

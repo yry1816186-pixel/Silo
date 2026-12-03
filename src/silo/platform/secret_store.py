@@ -24,8 +24,8 @@ SERVICE_NAME = "silo-assistant"
 
 # 尝试 import keyring
 try:
-    import keyring  # type: ignore[import-not-found]
-    import keyring.errors  # type: ignore[import-not-found]
+    import keyring
+    import keyring.errors
 
     _KEYRING_AVAILABLE = True
 except ImportError:

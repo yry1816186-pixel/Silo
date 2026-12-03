@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import TextIO
+from typing import Any, TextIO
 
 from silo import IS_PRERELEASE, __version__
 
@@ -345,7 +345,7 @@ def cmd_data(args: argparse.Namespace) -> int:
     return 1
 
 
-def _data_export(db) -> int:
+def _data_export(db: Any) -> int:
     """导出为 JSON (脱敏: 不含 passphrase, 联系人字段保留以供恢复)。"""
     import json
     from datetime import datetime
@@ -391,8 +391,11 @@ def _data_export(db) -> int:
     return 0
 
 
-def _data_import(path_str) -> int:
+def _data_import(path_str: str | None) -> int:
     """从 JSON 导入 (合并模式: 不删现有, 按 fingerprint 去重)。"""
+    if not path_str:
+        print("✗ 缺少导入文件路径 (--file)", file=sys.stderr)
+        return 1
     import json
     from pathlib import Path
 
@@ -445,7 +448,7 @@ def _data_import(path_str) -> int:
     return 0
 
 
-def _data_reset(db, *, yes: bool, no_backup: bool) -> int:
+def _data_reset(db: Any, *, yes: bool, no_backup: bool) -> int:
     """重置数据库: 默认要求交互确认 + 自动备份。"""
     import shutil
     from datetime import datetime
@@ -545,7 +548,7 @@ def cmd_config(args: argparse.Namespace) -> int:
         from silo.core.config import SiloSettings, save_settings
 
         settings = load_settings()
-        obj: dict = settings.model_dump()
+        obj: dict[str, Any] = settings.model_dump()
         parts = key.split(".")
         cur: object = obj
         for p in parts[:-1]:
@@ -558,6 +561,7 @@ def cmd_config(args: argparse.Namespace) -> int:
             return 1
         # 类型自动转换
         old = cur[parts[-1]]
+        new: object
         try:
             if isinstance(old, bool):
                 new = value.lower() in {"1", "true", "yes", "on"}
@@ -590,10 +594,14 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     try:
         from silo.platform.updater import apply_update, check_for_updates
 
-        info = check_for_updates()
-        if info is None:
+        result = check_for_updates()
+        if not result.available or result.latest is None:
+            if result.error:
+                print(f"✗ 检查更新失败: {result.error}", file=sys.stderr)
+                return 1
             print("✓ 已是最新版本")
             return 0
+        info = result.latest
         print(f"发现新版本: {info.version}")
         print(f"  发布时间: {info.released_at}")
         print(f"  更新说明: {info.notes[:200]}")
