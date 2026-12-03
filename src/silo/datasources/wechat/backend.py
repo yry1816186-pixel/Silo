@@ -154,9 +154,13 @@ class WeChatDataSource(AbstractDataSource):
             db_files = list(Path(self.db_dir).glob("*.db"))
             details["db_count"] = len(db_files)
             if db_files:
-                salts = collect_db_salts([str(p) for p in db_files[:5]])
+                # 注意: collect_db_salts / verify_passphrase_against_dbs 接收的是目录,
+                # 不是文件路径列表 —— 旧调用传 list 会在运行期 TypeError。
+                salts = collect_db_salts(self.db_dir)
+                details["salt_count"] = len(salts)
                 if salts:
-                    ok = verify_passphrase_against_dbs(key, salts)
+                    verification, _ = verify_passphrase_against_dbs(key, self.db_dir)
+                    ok = verification.total > 0 and verification.verified == verification.total
                     details["passphrase_valid"] = ok
                     if not ok:
                         return HealthReport(

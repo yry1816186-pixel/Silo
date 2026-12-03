@@ -217,7 +217,7 @@ def run_app(settings: SiloSettings | None = None) -> int:
                 }
             )
             # 把 si 挂在 app 上, 避免 GC
-            app.setProperty("_single_instance", si)  # type: ignore[attr-defined]
+            app.setProperty("_single_instance", si)
         # 如果 acquire 失败: 理论上不该发生 (cmd_run 入口已检查),
         # 这里只记日志, 不阻塞启动
     except Exception:
@@ -239,7 +239,7 @@ def run_app(settings: SiloSettings | None = None) -> int:
             # 初始 badge
             open_count = len(repo.list_todos(status=(TodoStatus.OPEN,), limit=999))
             tray.update_badge(open_count)
-            app.setProperty("_tray", tray)  # type: ignore[attr-defined]
+            app.setProperty("_tray", tray)
             get_notifier(tray=tray.tray_icon)
 
             # 调度器刷新完成时更新 badge + 新待办通知
@@ -275,11 +275,15 @@ def run_app(settings: SiloSettings | None = None) -> int:
         from silo.core.reminder import ReminderService
         from silo.platform.notifications import notify as _notify_fn
 
-        reminder_svc = ReminderService(repo=repo, notify_fn=_notify_fn)
+        # notify 返 bool (是否真的弹出), ReminderService 只关心"发出去了", 这里丢弃返回值
+        def _notify_no_result(title: str, body: str) -> None:
+            _notify_fn(title, body)
+
+        reminder_svc = ReminderService(repo=repo, notify_fn=_notify_no_result)
         reminder_timer = QTimer()
         reminder_timer.timeout.connect(reminder_svc.scan_once)
         reminder_timer.start(reminder_svc._config.scan_interval_seconds * 1000)  # noqa: SLF001
-        app.setProperty("_reminder_timer", reminder_timer)  # type: ignore[attr-defined]
+        app.setProperty("_reminder_timer", reminder_timer)
         # 启动后 5 秒先扫一次
         QTimer.singleShot(5000, reminder_svc.scan_once)
     except Exception:

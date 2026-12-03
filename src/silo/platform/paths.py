@@ -69,7 +69,7 @@ def _os_app_data_dir() -> Path:
             return Path(base) / APP_NAME
         # 兜底: %USERPROFILE%\AppData\Roaming\silo
         return Path.home() / "AppData" / "Roaming" / APP_NAME
-    if sys.platform == "darwin":  # type: ignore[unreachable]
+    if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / APP_NAME
     # Linux / 其他 POSIX
     xdg = os.environ.get("XDG_DATA_HOME")
@@ -167,7 +167,7 @@ def rust_backend_path() -> Path:
     d = rust_backend_dir()
     if sys.platform == "win32":
         return d / "silo-backend.exe"
-    if sys.platform == "darwin":  # type: ignore[unreachable]
+    if sys.platform == "darwin":
         return d / "silo-backend"
     return d / "silo-backend"
 

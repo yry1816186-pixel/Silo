@@ -134,7 +134,11 @@ def load_builtin_backends() -> None:
     from silo.datasources.manual.backend import ManualDataSource
     from silo.datasources.wechat.backend import WeChatDataSource
 
-    for source_id, cls in [("wechat", WeChatDataSource), ("manual", ManualDataSource)]:
+    builtins: list[tuple[str, type[AbstractDataSource]]] = [
+        ("wechat", WeChatDataSource),
+        ("manual", ManualDataSource),
+    ]
+    for source_id, cls in builtins:
         if source_id not in registry:
             with contextlib.suppress(ValueError):
                 registry.register(
@@ -164,14 +168,9 @@ def discover_plugin_backends() -> dict[str, str]:
         return loaded
 
     try:
+        # requires-python >= 3.11, entry_points(group=...) 是唯一受支持的调用方式;
+        # 旧版 (3.8/3.9) 的 .get() 分支已删, 它在 3.11+ 上只会掩盖真实错误。
         eps = entry_points(group=ENTRY_POINT_GROUP)
-    except TypeError:
-        # Python 3.8/3.9 的 entry_points 签名不同
-        try:
-            eps = entry_points().get(ENTRY_POINT_GROUP, [])
-        except Exception:
-            log.debug("entry_points() 调用失败", exc_info=True)
-            return loaded
     except Exception:
         log.debug("entry_points 发现失败", exc_info=True)
         return loaded
