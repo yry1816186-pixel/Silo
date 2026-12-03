@@ -5,10 +5,12 @@
 
 风格: 深蓝盾牌 + 白色 "S" 字母 + 右上角红色圆点 (呼应 tray badge)。
 """
+
 from __future__ import annotations
 
-from PIL import Image, ImageDraw, ImageFont
 from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
 
 
 def _get_font(size: int) -> ImageFont.FreeTypeFont:

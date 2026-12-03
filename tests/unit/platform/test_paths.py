@@ -28,7 +28,8 @@ def test_app_data_dir_dev_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         d = paths_mod.app_data_dir()
         assert d.exists()
         assert d.name == "_dev_data"
-        assert "silo" in d.parent.name
+        # 仓库目录名大小写随平台/检出方式变化 (CI 上是 Silo, 本地可能是 silo)
+        assert "silo" in d.parent.name.lower()
     finally:
         paths_mod.reset_path_cache()
 
