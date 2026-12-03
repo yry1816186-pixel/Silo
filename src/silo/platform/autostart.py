@@ -74,7 +74,9 @@ def install() -> bool:
     try:
         import winreg
 
-        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, _win_run_key(), 0, winreg.KEY_SET_VALUE)
+        # 用 CreateKeyEx 而不是 OpenKey: 全新的 Windows 账号下 Run 键可能根本不存在,
+        # OpenKey 会抛 FileNotFoundError (WinError 2), 自启会静默失败。
+        key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _win_run_key(), 0, winreg.KEY_SET_VALUE)
         with key:
             winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, _launcher_path())
         log.info("已安装开机自启 (注册表 Run 键)")
