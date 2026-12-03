@@ -1,4 +1,4 @@
-"""Token / 成本预算管理 (R2 新增)。
+"""Token / 成本预算管理。
 
 v1 每个会话独立发一次 LLM 调用, 200 个会话 = 200 次计费调用, 没有任何全局
 预算限制, 用户可能在不知情的情况下刷爆云端账单。
@@ -178,7 +178,7 @@ class TokenBudget:
             return max(0.0, self._state.daily_limit_cost_yuan - today.get("cost_yuan", 0))
 
     def daily_limits(self) -> tuple[int, float]:
-        """返回 (token 上限, 成本上限元) (R2 新增, 供 Gateway 报错用)。"""
+        """返回 (token 上限, 成本上限元) (供 Gateway 报错用)。"""
         with self._lock:
             return self._state.daily_limit_tokens, self._state.daily_limit_cost_yuan
 

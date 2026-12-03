@@ -1,4 +1,4 @@
-"""``silo.platform.secret_store`` 单元测试 (R5 新增)。"""
+"""``silo.platform.secret_store`` 单元测试。"""
 
 from __future__ import annotations
 

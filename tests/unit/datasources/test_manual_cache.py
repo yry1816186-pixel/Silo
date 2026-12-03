@@ -1,4 +1,4 @@
-"""``silo.datasources.manual.backend`` mtime 缓存测试 (R3 新增)。"""
+"""``silo.datasources.manual.backend`` mtime 缓存测试。"""
 
 from __future__ import annotations
 

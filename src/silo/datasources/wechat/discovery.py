@@ -1,4 +1,4 @@
-"""WeChat 安装与数据目录自动发现 (R3 新增)。
+"""WeChat 安装与数据目录自动发现。
 
 v1 的 WeChat 后端要求用户手填 ``db_dir`` 绝对路径, 普通用户根本不知道
 ``%APPDATA%\\..\\Documents\\xwechat_files\\<wxid>\\db_storage`` 在哪。

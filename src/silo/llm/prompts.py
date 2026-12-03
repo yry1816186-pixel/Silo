@@ -85,10 +85,10 @@ If no to-dos, output: {"todos": []}"""
 # 默认用中文提示词 (本项目主要面向中文用户)
 SYSTEM_PROMPT = SYSTEM_PROMPT_ZH
 
-# R2 新增: prompt 版本号
+# prompt 版本号
 # 每次 prompt 修改 (正例/反例/格式要求) 都 bump 版本号,
 # 配合 ``tests/eval/`` golden set 在 CI 跑回归, 防止 prompt 漂移。
-# 版本号也写入 :class:`Todo` 的元信息便于回溯 (R3 加字段)。
+# 版本号也写入 :class:`Todo` 的元信息便于回溯。
 PROMPT_VERSION = "2.0.0-zh"
 PROMPT_VERSION_EN = "2.0.0-en"
 
@@ -108,7 +108,7 @@ def get_system_prompt(language: str = "zh-CN") -> str:
 
 
 def get_prompt_version(language: str = "zh-CN") -> str:
-    """获取当前 prompt 版本号 (R2 新增, 供 eval/golden set 用)。"""
+    """获取当前 prompt 版本号 (供 eval/golden set 用)。"""
     if language.startswith("en"):
         return PROMPT_VERSION_EN
     return PROMPT_VERSION

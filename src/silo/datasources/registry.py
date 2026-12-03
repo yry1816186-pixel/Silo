@@ -1,4 +1,4 @@
-"""数据源注册表 (R3 重做)。
+"""数据源注册表。
 
 v1 的注册表有两处虚假承诺:
 1. 文档说"第三方数据源可通过 entry point ``silo.datasources`` 注册",
@@ -143,7 +143,7 @@ def load_builtin_backends() -> None:
 
 
 def discover_plugin_backends() -> dict[str, str]:
-    """扫描 entry points 发现第三方插件数据源 (R3 新增)。
+    """扫描 entry points 发现第三方插件数据源。
 
     第三方包在 pyproject.toml 声明::
 

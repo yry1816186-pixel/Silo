@@ -1,4 +1,4 @@
-"""``silo.llm.errors`` 单元测试 (R2 新增)。"""
+"""``silo.llm.errors`` 单元测试。"""
 
 from __future__ import annotations
 

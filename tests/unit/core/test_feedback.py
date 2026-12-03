@@ -108,13 +108,13 @@ def test_dismiss_done_asymmetry() -> None:
 
 
 # ===========================================================================
-# R1 新增: undo / 时间衰减 / 返回值 / 可信度
+# undo / 时间衰减 / 返回值 / 可信度
 # ===========================================================================
 
 
 @pytest.mark.unit
 def test_undo_dismiss_restores_state_and_weight(repo: Repository) -> None:
-    """R1 新增: undo_dismiss 恢复 OPEN + 反向调权重。
+    """undo_dismiss 恢复 OPEN + 反向调权重。
 
     v1 缺这个 API: 误点忽略后权重永久 -5, 无法恢复。
     """
@@ -139,7 +139,7 @@ def test_undo_dismiss_restores_state_and_weight(repo: Repository) -> None:
 
 @pytest.mark.unit
 def test_undo_done_restores_state(repo: Repository) -> None:
-    """R1 新增: undo_done 恢复 OPEN + 反向调权重。"""
+    """undo_done 恢复 OPEN + 反向调权重。"""
     repo.add_todo(fingerprint="fp1", title="报告", source_wxid="wxid_test")
     todo = repo.list_todos()[0]
     tid = todo.id
@@ -177,7 +177,7 @@ def test_undo_returns_false_on_missing_todo(repo: Repository) -> None:
 
 @pytest.mark.unit
 def test_record_by_id_returns_success_bool(repo: Repository) -> None:
-    """R1 修复: record_todo_dismiss_by_id 返回 bool, 不再静默 no-op。
+    """回归: record_todo_dismiss_by_id 返回 bool, 不再静默 no-op。
 
     v1 对不存在 id 静默返回 None, UI 误以为成功。
     """
@@ -193,7 +193,7 @@ def test_record_by_id_returns_success_bool(repo: Repository) -> None:
 
 @pytest.mark.unit
 def test_feedback_weight_time_decay() -> None:
-    """R1 新增: 反馈权重随时间衰减 (30 天半衰期)。"""
+    """反馈权重随时间衰减 (30 天半衰期)。"""
     # 刚记录: count=1, age=0
     fresh = feedback_weight(rule_count=1, age_seconds=0)
     # 30 天前
@@ -208,7 +208,7 @@ def test_feedback_weight_time_decay() -> None:
 
 @pytest.mark.unit
 def test_feedback_weight_count_scaling() -> None:
-    """R1 新增: 反馈次数越多, 权重越高 (count 缩放)。"""
+    """反馈次数越多, 权重越高 (count 缩放)。"""
     age = 0.0
     once = feedback_weight(rule_count=1, age_seconds=age)
     fifty_times = feedback_weight(rule_count=50, age_seconds=age)
@@ -217,7 +217,7 @@ def test_feedback_weight_count_scaling() -> None:
 
 @pytest.mark.unit
 def test_sender_stats_trust_score() -> None:
-    """R1 新增: SenderStats.trust_score 按 done/dismiss 比例。"""
+    """SenderStats.trust_score 按 done/dismiss 比例。"""
     unknown = SenderStats(sender_id="x")
     assert unknown.trust_score == 0.5  # 中性
 
@@ -230,7 +230,7 @@ def test_sender_stats_trust_score() -> None:
 
 @pytest.mark.unit
 def test_extract_pattern_handles_cjk_punctuation() -> None:
-    """R1 修复: extract_pattern 覆盖 CJK 全角标点。
+    """回归: extract_pattern 覆盖 CJK 全角标点。
 
     v1 的 _PUNCT 集合缺《》「」等, 导致标题里的引号没被去掉。
     """

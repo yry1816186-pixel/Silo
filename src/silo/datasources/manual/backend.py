@@ -164,7 +164,7 @@ class ManualDataSource(AbstractDataSource):
         return list(windows.values()), end_ts
 
     def _read_all_messages(self) -> list[RawMessage]:
-        """读取所有文件的所有消息 (R3: 带 mtime 缓存)。
+        """读取所有文件的所有消息 (带 mtime 缓存)。
 
         v1 每次刷新都全文重解析, 50MB JSON 在每个 tick 都重读;
         v2 缓存 (path, mtime) → messages, 仅文件变更时重新解析。

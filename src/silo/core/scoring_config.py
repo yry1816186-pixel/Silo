@@ -1,4 +1,4 @@
-"""重要度评分的可配置参数 (R1 新增)。
+"""重要度评分的可配置参数。
 
 v1 的 :mod:`importance.py` 把所有阈值、信号权重、正则都硬编码在函数体里,
 导致:
@@ -72,7 +72,7 @@ def chinese_patterns() -> SignalPatterns:
 
 
 def english_patterns() -> SignalPatterns:
-    """英文信号模式 (R1 新增, R2 完善)。"""
+    """英文信号模式。"""
     return SignalPatterns(
         at_mention=re.compile(r"@(\w+)"),
         authority=re.compile(

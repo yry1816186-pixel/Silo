@@ -1,4 +1,4 @@
-"""``silo.platform.notifications`` 单元测试 (R4 新增)。
+"""``silo.platform.notifications`` 单元测试。
 
 注意: 真正的 native 通知需要 GUI 环境, 这里只测逻辑层 (降级/单例/数据类)。
 真实 Qt 通知测试在 tests/ui/ 里用 qtbot 跑。

@@ -1,7 +1,6 @@
 """思路 Silo — 导入冒烟测试。
 
 验证所有公开模块可以无错导入, 且版本元数据一致。
-这是 Phase 0 的"骨架完整性"验收测试。
 """
 
 from __future__ import annotations

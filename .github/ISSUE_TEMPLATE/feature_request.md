@@ -24,7 +24,7 @@ assignees: []
 
 ---
 
-## 💡 提示
+## 提示
 
 如果这是一个较大的功能建议,建议先到
 [Discussions](https://github.com/silo-assistant/silo/discussions) 的 "Ideas" 区

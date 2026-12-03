@@ -1,4 +1,4 @@
-"""``silo.core.due_date`` 单元测试 (R1 新增)。"""
+"""``silo.core.due_date`` 单元测试。"""
 
 from __future__ import annotations
 

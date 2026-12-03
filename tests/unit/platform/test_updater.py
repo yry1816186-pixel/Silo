@@ -1,4 +1,4 @@
-"""``silo.platform.updater`` 单元测试 (R5 新增)。"""
+"""``silo.platform.updater`` 单元测试。"""
 
 from __future__ import annotations
 

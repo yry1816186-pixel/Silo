@@ -1,4 +1,4 @@
-"""``silo.llm.budget`` 单元测试 (R2 新增)。"""
+"""``silo.llm.budget`` 单元测试。"""
 
 from __future__ import annotations
 
