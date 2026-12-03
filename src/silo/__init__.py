@@ -5,7 +5,7 @@
 
 >>> import silo
 >>> silo.__version__
-'1.0.0a0'
+'4.8.0'
 
 子包结构
 --------
@@ -31,11 +31,26 @@ __all__ = [
     "__version__",
 ]
 
-__version__ = "2.0.0"
+
+def _resolve_version() -> str:
+    """v4: 版本单一来源 — 优先 importlib.metadata (从 pyproject.toml 读), 兜底字面量。
+
+    避免 pyproject.toml / __init__.py / app.py 三处版本漂移 (原 app.py
+    硬编码 "3.0.0" 已陈旧)。
+    """
+    try:
+        from importlib.metadata import version
+
+        return version("silo-assistant")
+    except Exception:  # 未安装时 (源码直跑) 回退字面量
+        return "4.8.0"
+
+
+__version__ = _resolve_version()
 __title__ = "思路 Silo"
 __author__ = "思路 Silo Contributors"
 __license__ = "AGPL-3.0-or-later"
-__url__ = "https://github.com/silo-assistant/silo"
+__url__ = "https://github.com/yry1816186-pixel/Silo"
 
 
 def _get_version_tuple() -> tuple[int, int, int, str, int]:

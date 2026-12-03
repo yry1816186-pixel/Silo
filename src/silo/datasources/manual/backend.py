@@ -43,8 +43,24 @@ from silo.datasources.base import (
 
 log = logging.getLogger(__name__)
 
-# 支持的文件扩展名
-SUPPORTED_EXTS = {".json", ".jsonl", ".ndjson", ".csv"}
+# G4: 支持的文件扩展名 (新增 .txt —— 微信/QQ 导出的纯文本聊天记录)
+SUPPORTED_EXTS = {".json", ".jsonl", ".ndjson", ".csv", ".txt"}
+
+
+def _read_text_robust(path: Path) -> str:
+    """G4: 健壮读取文本 (UTF-8 → GBK → GB18030 回退)。
+
+    Windows 下微信/QQ 导出的中文聊天记录常是 GBK/GB18030,
+    原代码硬编码 UTF-8 会抛 UnicodeDecodeError 被静默吃掉。
+    """
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "gb18030", "gbk"):
+        try:
+            return raw.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    # 全部失败: 用 utf-8 + replace 兜底 (至少不崩)
+    return raw.decode("utf-8", errors="replace")
 
 
 class ManualDataSource(AbstractDataSource):
@@ -203,6 +219,8 @@ class ManualDataSource(AbstractDataSource):
             return self._read_jsonl(path)
         if ext == ".csv":
             return self._read_csv(path)
+        if ext == ".txt":  # G4: 支持纯文本聊天记录
+            return self._read_txt(path)
         log.warning("不支持的文件类型: %s", path)
         return []
 
@@ -212,7 +230,7 @@ class ManualDataSource(AbstractDataSource):
         也支持单个 JSON 数组。
         """
         msgs: list[RawMessage] = []
-        content = path.read_text(encoding="utf-8")
+        content = _read_text_robust(path)  # G4: 多编码回退
 
         # 尝试作为 JSON 数组解析
         try:
@@ -241,14 +259,94 @@ class ManualDataSource(AbstractDataSource):
         return msgs
 
     def _read_csv(self, path: Path) -> list[RawMessage]:
-        """读取 CSV 文件。"""
+        """读取 CSV 文件 (G4: 多编码回退)。"""
+        import io
+
         msgs: list[RawMessage] = []
-        with path.open(encoding="utf-8", newline="") as f:
+        content = _read_text_robust(path)
+        with io.StringIO(content, newline="") as f:
             reader = csv.DictReader(f)
             for row in reader:
                 m = self._dict_to_message(row)
                 if m:
                     msgs.append(m)
+        return msgs
+
+    def _read_txt(self, path: Path) -> list[RawMessage]:
+        """G4: 读取纯文本聊天记录 (微信/QQ 导出的 .txt)。
+
+        支持常见格式:
+        - "2026-01-01 12:00:00 张三\\n内容"
+        - "2026-01-01 12:00 张三:内容"
+        要求行首有 "日期 时间" 才视为消息头 (避免误判正文行)。
+        无法解析的行作为单个无发送者消息。
+        """
+        import re
+
+        msgs: list[RawMessage] = []
+        content = _read_text_robust(path)
+        # 严格的消息头: 必须有 "日期 时间 发送者" (日期/时间至少有一个)
+        header_re = re.compile(
+            r"^(?P<date>\d{4}[-/]\d{1,2}[-/]\d{1,2})?\s*"
+            r"(?P<time>\d{1,2}:\d{2}(?::\d{2})?)\s*"
+            r"(?P<sender>.+?)$"
+        )
+
+        lines = content.splitlines()
+        i = 0
+        default_sender = "unknown"
+        ts = int(path.stat().st_mtime)
+        while i < len(lines):
+            line = lines[i].strip()
+            if not line:
+                i += 1
+                continue
+            m = header_re.match(line)
+            if m and m.group("sender"):
+                sender = m.group("sender").strip().rstrip(":：")
+                # 收集后续非空行作为正文, 直到下一个消息头
+                body_lines: list[str] = []
+                j = i + 1
+                while j < len(lines):
+                    nxt = lines[j].strip()
+                    if nxt and header_re.match(nxt):
+                        break  # 遇到下一个消息头, 停止
+                    if nxt:
+                        body_lines.append(nxt)
+                    j += 1
+                body = "\n".join(body_lines)
+                if body:
+                    msgs.append(
+                        RawMessage(
+                            source_id=f"txt:{path.name}:{i}",
+                            fingerprint=f"txt:{path.name}:{i}",
+                            timestamp=ts,
+                            chat_id=path.name,
+                            chat_display=path.stem,
+                            sender_display=sender,
+                            text=body,
+                            raw_content=body,
+                            msg_type=MessageType.TEXT,
+                        )
+                    )
+                i = j
+            else:
+                # 无法解析的行: 作为无发送者消息
+                msgs.append(
+                    RawMessage(
+                        source_id=f"txt:{path.name}:raw:{i}",
+                        fingerprint=f"txt:{path.name}:raw:{i}",
+                        timestamp=ts,
+                        chat_id=path.name,
+                        chat_display=path.stem,
+                        sender_display=default_sender,
+                        text=line,
+                        raw_content=line,
+                        msg_type=MessageType.TEXT,
+                    )
+                )
+                i += 1
+        log.info("从 %s 解析出 %d 条文本消息", path.name, len(msgs))
         return msgs
 
     def _dict_to_message(self, d: dict[str, Any]) -> RawMessage | None:
@@ -298,6 +396,33 @@ class ManualDataSource(AbstractDataSource):
                     is_group=m.is_group,
                 )
         yield from seen.values()
+
+    def _fetch_context_impl(
+        self, chat_id: str, around_timestamp: int, count: int = 20
+    ) -> list[RawMessage]:
+        """读取某会话某时间点附近的原始消息。
+
+        Bug 3 修复: 原实现继承默认的 ``return []``, 导致手动导入的待办
+        "查看原文"永远显示"无法加载"。现在从已导入的消息里按 chat_id +
+        时间窗口过滤, 让手动导入的数据源也能查看原文。
+        """
+        if not chat_id or around_timestamp <= 0:
+            return []
+
+        # 时间窗口: count 条 ≈ 每条间隔 5 分钟 (与 wechat backend 一致的粗略估计)
+        half = max(1, count // 2)
+        start_ts = around_timestamp - half * 300
+        end_ts = around_timestamp + half * 300
+
+        results: list[RawMessage] = []
+        for m in self._read_all_messages():
+            if m.chat_id != chat_id:
+                continue
+            if start_ts <= m.timestamp <= end_ts:
+                results.append(m)
+
+        results.sort(key=lambda x: x.timestamp)
+        return results[:count]
 
 
 __all__ = ["SUPPORTED_EXTS", "ManualDataSource"]

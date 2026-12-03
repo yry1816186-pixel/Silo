@@ -44,7 +44,9 @@ from silo.llm.provider import (
     ChatMessage,
     ChatResponse,
     CloudNotConfirmedError,
+    JSONDict,
     LLMProviderBase,
+    ToolChoice,
 )
 
 if TYPE_CHECKING:
@@ -100,7 +102,7 @@ class HealthReport:
 # ---------------------------------------------------------------------------
 
 
-class LLMGateway:
+class LLMGateway(LLMProviderBase):
     """LLM 网关: provider + 重试 + 预算 + PII + 事件。
 
     用法::
@@ -128,6 +130,19 @@ class LLMGateway:
         self.pii_policy = pii_policy or PIIPolicy()
         self._last_redaction: RedactionResult | None = None
 
+    # ---- LLMProviderBase 接口 (委托底层 provider, 让 Gateway 可透明替换裸 provider) ----
+
+    @property
+    def name(self) -> str:
+        return self.provider.name
+
+    @property
+    def is_local(self) -> bool:
+        return self.provider.is_local
+
+    def is_available(self) -> bool:
+        return self.provider.is_available()
+
     # ---- 健康检查 ----
 
     def health_check(self) -> HealthReport:
@@ -148,7 +163,11 @@ class LLMGateway:
                     max_tokens=8,
                     timeout=10,
                 )
-                reachable = bool(probe.content) or True
+                if probe.content.strip():
+                    reachable = True
+                else:
+                    error = "EmptyResponseError: health probe returned empty content"
+                    reachable = False
             except Exception as e:
                 error = f"{type(e).__name__}: {e}"
                 reachable = False
@@ -172,6 +191,8 @@ class LLMGateway:
         temperature: float | None = None,
         max_tokens: int = 600,
         timeout: int | None = None,
+        tools: list[JSONDict] | None = None,
+        tool_choice: ToolChoice = None,
         skip_redaction: bool = False,
     ) -> ChatResponse:
         """发送 chat 请求, 自动处理重试/预算/脱敏。
@@ -225,11 +246,14 @@ class LLMGateway:
 
         # 3. 重试循环
         cfg = self.gateway_config
-        params = {
-            "temperature": temperature if temperature is not None else self.config.temperature,
-            "max_tokens": max_tokens,
-            "timeout": timeout if timeout is not None else self.config.timeout_seconds,
-        }
+        # None → 回退 LLMConfig 默认 (与 chat_stream 一致, 尊重用户 config 覆盖;
+        # 旧实现硬编码 0.2/120 会忽略 config.temperature 的用户设置)
+        request_temperature = (
+            temperature if temperature is not None else self.config.temperature
+        )
+        request_timeout = (
+            timeout if timeout is not None else self.config.timeout_seconds
+        )
 
         self._emit_call_started(len(effective_messages))
 
@@ -239,9 +263,16 @@ class LLMGateway:
 
         for attempt in range(cfg.max_retries + 1):
             try:
-                response = self.provider.chat(current_messages, **params)
-                # 4. 空响应检查
-                if not response.content:
+                response = self.provider.chat(
+                    current_messages,
+                    temperature=request_temperature,
+                    max_tokens=current_max_tokens,
+                    timeout=request_timeout,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                )
+                # 4. 空响应检查 (tool_call 响应允许空 content, 不算空响应)
+                if not response.content and not response.tool_calls:
                     raise EmptyResponseError("LLM 返回空响应 (可能被内容过滤)")
 
                 # 5. 记录用量
@@ -279,7 +310,6 @@ class LLMGateway:
                     shrink = max(2, int(len(current_messages) * cfg.context_shrink_factor))
                     current_messages = current_messages[:shrink]
                     current_max_tokens = max(100, current_max_tokens // 2)
-                    params["max_tokens"] = current_max_tokens
                     log.warning("上下文超长, 缩减到 %d 条消息重试", shrink)
                     last_exc = e
                     continue
@@ -344,41 +374,21 @@ class LLMGateway:
         max_tokens: int = 600,
         timeout: int | None = None,
     ) -> Iterator[str]:
-        """流式 chat (逐 token yield)。
+        """流式 chat (逐 token yield), 委托 ``provider.chat_stream`` (真流式)。
 
-        当前实现通过 LiteLLM 的 stream=True 实现; 若 provider 不支持流式则
-        退化为单次 chat 后整段返回。
+        P1-5: 旧实现先 ``chat()`` 整段再 yield (假流式) 且绕过 provider 抽象直调
+        litellm; 现统一委托 :meth:`LLMProviderBase.chat_stream` (litellm stream /
+        ollama NDJSON / openai SSE 三路径真流式)。
+
+        流式不做重试 —— 已 yield 的部分难以回滚, 首次失败即抛 (调用方可在外层
+        重试整段)。也不发 LLM_CALL_STARTED/FINISHED 事件: 流式是连续多次增量,
+        事件应在更高层 (一次完整对话) 发, 而非每个 chunk。
         """
-        import litellm
-
-        # 本 Gateway 默认走 provider.chat; 流式直接调 litellm (简化)
-        # 完整流式实现放 R3 (与 analyzer 异步化一起做)
-        try:
-            response = self.chat(
-                messages, temperature=temperature, max_tokens=max_tokens, timeout=timeout
-            )
-            yield response.content
-        except Exception:
-            # 兜底: 直接调 litellm
-            from silo.llm.provider import LiteLLMProvider
-
-            if isinstance(self.provider, LiteLLMProvider):
-                kwargs = self.provider._build_kwargs()  # noqa: SLF001
-                messages_dict = [{"role": m.role, "content": m.content} for m in messages]
-                stream = litellm.completion(
-                    messages=messages_dict,
-                    temperature=temperature or self.config.temperature,
-                    max_tokens=max_tokens,
-                    timeout=timeout or self.config.timeout_seconds,
-                    stream=True,
-                    **kwargs,
-                )
-                for chunk in stream:
-                    delta = chunk.choices[0].delta.content if chunk.choices else None
-                    if delta:
-                        yield delta
-            else:
-                raise
+        cfg_temp = temperature if temperature is not None else self.config.temperature
+        cfg_timeout = timeout if timeout is not None else self.config.timeout_seconds
+        yield from self.provider.chat_stream(
+            messages, temperature=cfg_temp, max_tokens=max_tokens, timeout=cfg_timeout
+        )
 
     # ---- 事件 ----
 
@@ -413,10 +423,32 @@ def create_gateway(
     budget: TokenBudget | None = None,
     gateway_config: GatewayConfig | None = None,
 ) -> LLMGateway:
-    """便捷工厂: 从 :class:`LLMConfig` 构造完整 Gateway。"""
+    """便捷工厂: 从 :class:`LLMConfig` 构造完整 Gateway。
+
+    若未显式传入 budget / gateway_config, 则从 ``config`` 上的
+    ``pii_redaction`` / ``daily_token_limit`` / ``daily_cost_limit_yuan``
+    读取 (这些字段由设置对话框写入 config.toml, 实现真正的可配置)。
+    """
     from silo.llm.provider import create_provider
 
     provider = create_provider(config)
+
+    # 从 LLMConfig 派生 gateway_config (PII 开关)
+    if gateway_config is None:
+        gateway_config = GatewayConfig(
+            enable_pii_redaction=getattr(config, "pii_redaction", True),
+        )
+
+    # 从 LLMConfig 派生 budget (token/成本上限)
+    if budget is None:
+        from silo.llm.budget import BudgetState, TokenBudget
+
+        state = BudgetState(
+            daily_limit_tokens=getattr(config, "daily_token_limit", 2_000_000),
+            daily_limit_cost_yuan=getattr(config, "daily_cost_limit_yuan", 10.0),
+        )
+        budget = TokenBudget(state=state)
+
     return LLMGateway(
         provider=provider,
         config=config,

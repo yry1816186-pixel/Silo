@@ -1,0 +1,30 @@
+{"id": "pos_001", "language": "zh-CN", "chat_display": "工作群", "is_group": true, "messages": [{"sender": "李经理", "text": "@张三 明天10点前把月报发我", "ts": 1700000000}], "expected_todos": [{"title_contains": "月报", "priority_le": 2}]}
+{"id": "pos_002", "language": "zh-CN", "chat_display": "私聊", "is_group": false, "messages": [{"sender": "王老师", "text": "请周五前提交报名表", "ts": 1700000100}], "expected_todos": [{"title_contains": "报名", "priority_le": 2, "due_hint_contains": "周五"}]}
+{"id": "pos_003", "language": "zh-CN", "chat_display": "项目群", "is_group": true, "messages": [{"sender": "张三", "text": "@我 下午3点开个会", "ts": 1700000200}], "expected_todos": [{"title_contains": "开会", "priority_le": 2}]}
+{"id": "pos_004", "language": "zh-CN", "chat_display": "私聊", "is_group": false, "messages": [{"sender": "客户", "text": "麻烦把合同发给我看一下", "ts": 1700000300}], "expected_todos": [{"title_contains": "合同"}]}
+{"id": "pos_005", "language": "zh-CN", "chat_display": "工作群", "is_group": true, "messages": [{"sender": "组长", "text": "大家记得本周日前完成自查", "ts": 1700000400}], "expected_todos": [{"title_contains": "自查"}]}
+{"id": "neg_001", "language": "zh-CN", "chat_display": "工作群", "is_group": true, "messages": [{"sender": "同事", "text": "@李四 你看了吗", "ts": 1700000500}], "expected_todos": []}
+{"id": "neg_002", "language": "zh-CN", "chat_display": "群聊", "is_group": true, "messages": [{"sender": "陌生人", "text": "GLM狂欢来啦!9.9元喝双杯, 点击链接抢购", "ts": 1700000600}], "expected_todos": []}
+{"id": "neg_003", "language": "zh-CN", "chat_display": "私聊", "is_group": false, "messages": [{"sender": "朋友", "text": "哈哈哈哈", "ts": 1700000700}], "expected_todos": []}
+{"id": "neg_004", "language": "zh-CN", "chat_display": "群聊", "is_group": true, "messages": [{"sender": "同学", "text": "下周考抽代", "ts": 1700000800}], "expected_todos": []}
+{"id": "neg_005", "language": "zh-CN", "chat_display": "私聊", "is_group": false, "messages": [{"sender": "朋友", "text": "你能帮我问一下吗", "ts": 1700000900}], "expected_todos": []}
+{"id": "neg_006", "language": "zh-CN", "chat_display": "工作群", "is_group": true, "messages": [{"sender": "广告bot", "text": "免费领红包!扫码关注公众号", "ts": 1700001000}], "expected_todos": []}
+{"id": "neg_007", "language": "zh-CN", "chat_display": "私聊", "is_group": false, "messages": [{"sender": "妈妈", "text": "收到", "ts": 1700001100}], "expected_todos": []}
+{"id": "pos_006", "language": "zh-CN", "chat_display": "项目群", "is_group": true, "messages": [{"sender": "产品经理", "text": "@我 @张三 麻烦今天把设计稿更新一下, 明天评审", "ts": 1700001200}], "expected_todos": [{"title_contains": "设计稿", "priority_le": 1}]}
+{"id": "pos_007", "language": "zh-CN", "chat_display": "私聊", "is_group": false, "messages": [{"sender": "导师", "text": "月底前把论文初稿发我", "ts": 1700001300}], "expected_todos": [{"title_contains": "论文", "due_hint_contains": "月底"}]}
+{"id": "neg_008", "language": "zh-CN", "chat_display": "工作群", "is_group": true, "messages": [{"sender": "同事", "text": "https://example.com/article/123 很有意思的文章", "ts": 1700001400}], "expected_todos": []}
+{"id": "pos_008", "language": "en-US", "chat_display": "work", "is_group": false, "messages": [{"sender": "boss", "text": "Please submit the report by tomorrow 10am", "ts": 1700001500}], "expected_todos": [{"title_contains": "report", "priority_le": 1}]}
+{"id": "neg_009", "language": "en-US", "chat_display": "group", "is_group": true, "messages": [{"sender": "stranger", "text": "Mega sale! 50% off everything, click here", "ts": 1700001600}], "expected_todos": []}
+{"id": "pos_009", "language": "zh-CN", "chat_display": "私聊", "is_group": false, "messages": [{"sender": "李总", "text": "尽快把上周的报销单贴给我", "ts": 1700001700}], "expected_todos": [{"title_contains": "报销", "priority_le": 1}]}
+{"id": "pos_011", "language": "zh-CN", "chat_display": "家庭群", "is_group": true, "messages": [{"sender": "妈妈", "text": "@我 周末记得回来吃饭", "ts": 1700001900}], "expected_todos": [{"title_contains": "吃饭"}]}
+{"id": "pos_012", "language": "zh-CN", "chat_display": "私聊", "is_group": false, "messages": [{"sender": "领导", "text": "今晚之前把PR合并了, 卡release", "ts": 1700002000}], "expected_todos": [{"title_contains": "PR", "priority_le": 1}]}
+{"id": "pos_013", "language": "en-US", "chat_display": "team", "is_group": true, "messages": [{"sender": "lead", "text": "@me can you review my PR by EOD?", "ts": 1700002100}], "expected_todos": [{"title_contains": "review", "priority_le": 1}]}
+{"id": "pos_014", "language": "zh-CN", "chat_display": "私聊", "is_group": false, "messages": [{"sender": "房东", "text": "下个月5号记得交房租", "ts": 1700002200}], "expected_todos": [{"title_contains": "房租"}]}
+{"id": "pos_015", "language": "zh-CN", "chat_display": "项目组", "is_group": true, "messages": [{"sender": "PM", "text": "@我 这版上线后写个复盘文档哈", "ts": 1700002300}], "expected_todos": [{"title_contains": "复盘"}]}
+{"id": "neg_010", "language": "zh-CN", "chat_display": "工作群", "is_group": true, "messages": [{"sender": "同事", "text": "好的收到, 我马上处理", "ts": 1700002400}], "expected_todos": []}
+{"id": "neg_011", "language": "zh-CN", "chat_display": "工作群", "is_group": true, "messages": [{"sender": "张三", "text": "@李四 会议室订好了吗", "ts": 1700002500}], "expected_todos": []}
+{"id": "neg_012", "language": "zh-CN", "chat_display": "私聊", "is_group": false, "messages": [{"sender": "朋友", "text": "在吗?有空聊聊吗", "ts": 1700002600}], "expected_todos": []}
+{"id": "neg_013", "language": "zh-CN", "chat_display": "工作群", "is_group": true, "messages": [{"sender": "群友", "text": "有人知道下周放假安排吗", "ts": 1700002700}], "expected_todos": []}
+{"id": "neg_014", "language": "zh-CN", "chat_display": "私聊", "is_group": false, "messages": [{"sender": "前同事", "text": "最近怎么样啊,好久没联系了", "ts": 1700002800}], "expected_todos": []}
+{"id": "neg_015", "language": "en-US", "chat_display": "group", "is_group": true, "messages": [{"sender": "anyone", "text": "anyone seen the latest movie? highly recommend", "ts": 1700002900}], "expected_todos": []}
+{"id": "neg_016", "language": "zh-CN", "chat_display": "工作群", "is_group": true, "messages": [{"sender": "同事", "text": "哈哈哈这个梗太逗了😂😂😂", "ts": 1700003000}], "expected_todos": []}

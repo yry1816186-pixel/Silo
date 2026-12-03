@@ -12,6 +12,8 @@
 import sys
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
 block_cipher = None
 
 a = Analysis(
@@ -19,10 +21,21 @@ a = Analysis(
     pathex=["src"],
     binaries=[],
     datas=[
-        # 打包资源 (主题 QSS / 图标等)
         ("installer/silo.ico", "."),
+        *collect_data_files(
+            "silo.ui.resources",
+            includes=[
+                "icons/*.svg",
+                "illustrations/*.svg",
+                "fonts/*.ttf",
+                "fonts/*.otf",
+                "i18n/*.ts",
+                "i18n/*.qm",
+            ],
+        ),
     ],
     hiddenimports=[
+        *collect_submodules("silo"),
         # LiteLLM 需要的 provider 子模块
         "litellm",
         # keyring 后端 (Win Credential Manager)
@@ -50,9 +63,13 @@ a = Analysis(
         "silo.datasources.registry",
         "silo.datasources.wechat.backend",
         "silo.datasources.wechat.key_provider",
+        "silo.datasources.wechat.key_extractor",
+        "silo.datasources.wechat.auto_setup",
         "silo.datasources.wechat.message_parser",
         "silo.datasources.wechat.rust_bridge",
         "silo.datasources.wechat.binary_manager",
+        "silo.datasources.wechat.wdr_backend",
+        "silo.datasources.wechat.db_decryptor",
         "silo.datasources.wechat.discovery",
         "silo.datasources.manual.backend",
         "silo.llm.provider",
@@ -67,6 +84,7 @@ a = Analysis(
         "silo.platform.paths",
         "silo.platform.single_instance",
         "silo.platform.autostart",
+        "silo.platform.companion",
         "silo.platform.tray",
         "silo.platform.notifications",
         "silo.platform.updater",

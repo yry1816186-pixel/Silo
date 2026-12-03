@@ -27,5 +27,5 @@ assignees: []
 ## 💡 提示
 
 如果这是一个较大的功能建议,建议先到
-[Discussions](https://github.com/silo-assistant/silo/discussions) 的 "Ideas" 区
+[Discussions](https://github.com/yry1816186-pixel/Silo/discussions) 的 "Ideas" 区
 发帖讨论,达成共识后再开 issue,避免重复劳动。

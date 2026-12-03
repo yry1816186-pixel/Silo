@@ -105,24 +105,74 @@ def decrypt_databases(
         安全: passphrase 通过 stdin 传入, **绝不**走命令行 argv
         (避免被进程列表/杀软/EDR/WMI 捕获); 详见 ``--passphrase-stdin`` 约定。
         后端二进制从 stdin 读取一行 hex, 读完即清空 stdin 缓冲。
+
+    F3+ 修复: 优先用 wechat-dump-rs (成熟 Rust 工具), 因上游 silo-backend
+    release 长期 404 不可用。纯 Python 解密器作为无外部依赖的兜底。
     """
-    backend = ensure_backend()
     db_dir = Path(db_dir)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # ---- 最优先: wechat-dump-rs (成熟工具, Rust 实现, 快且准) ----
+    try:
+        from silo.datasources.wechat.wdr_backend import decrypt_with_wdr, is_wdr_available
+
+        if is_wdr_available():
+            log.info("优先用 wechat-dump-rs 解密...")
+            ok = decrypt_with_wdr(db_dir, output_dir, passphrase_hex)
+            if ok:
+                return DecryptResult(
+                    ok=True,
+                    output_dir=str(output_dir),
+                    decrypted_count=1,  # wdr 不返回精确计数
+                    failed_count=0,
+                )
+            log.warning("wechat-dump-rs 解密失败, 降级到纯 Python")
+    except Exception as e:
+        log.debug("wechat-dump-rs 解密异常, 降级: %s", e)
+
+    # ---- 次优先: 纯 Python 解密 (无外部依赖) ----
+    try:
+        from silo.datasources.wechat.db_decryptor import decrypt_db_dir
+
+        stats = decrypt_db_dir(db_dir, output_dir, passphrase_hex, incremental=incremental)
+        if stats.decrypted > 0:
+            return DecryptResult(
+                ok=True,
+                output_dir=str(output_dir),
+                decrypted_count=stats.decrypted,
+                failed_count=stats.failed,
+                errors=stats.errors or None,
+            )
+        if stats.total > 0 and stats.decrypted == 0:
+            log.error("纯 Python 解密全部失败 (%d 个 db), 密钥可能错误", stats.total)
+            return DecryptResult(
+                ok=False,
+                output_dir=str(output_dir),
+                decrypted_count=0,
+                failed_count=stats.failed,
+                errors=stats.errors or ["解密失败: 密钥错误或格式不匹配"],
+            )
+    except Exception as e:
+        log.warning("纯 Python 解密异常, 尝试 silo-backend: %s", e)
+
+    # ---- 回退: Rust 后端 (若已安装) ----
+    if not binary_manager.is_backend_installed():
+        msg = "微信数据库解密失败: 纯 Python 解密异常且 Rust 后端未安装"
+        return DecryptResult(ok=False, output_dir=str(output_dir), errors=[msg])
+
+    backend = ensure_backend()
     # 安全: passphrase 走 stdin, 不出现在 argv 里
-    # (历史上 v1 通过 --passphrase <hex> 暴露在进程列表中, 是密钥泄露风险)
     cmd = [
         str(backend),
         "decrypt",
         "--db-dir",
         str(db_dir),
-        "--passphrase-stdin",  # 改为 stdin 模式: 后端读一行 hex 后清空缓冲
+        "--passphrase-stdin",
         "--out",
         str(output_dir),
         "--format",
-        "json",  # 要求 JSON 输出便于解析
+        "json",
     ]
     if incremental:
         cmd.append("--incremental")
@@ -207,12 +257,25 @@ def backend_version() -> str | None:
 def backend_health() -> dict[str, object]:
     """健康检查 (供 doctor 命令用)。"""
     installed = binary_manager.is_backend_installed()
+    # 同时检测 wechat-dump-rs (推荐的后端)
+    wdr_available = False
+    wdr_path = None
+    try:
+        from silo.datasources.wechat.wdr_backend import find_wdr
+
+        wdr = find_wdr()
+        wdr_available = wdr is not None
+        wdr_path = str(wdr) if wdr else None
+    except Exception:
+        pass
     return {
         "installed": installed,
         "version": backend_version() if installed else None,
         "path": str(rust_backend_path()) if installed else None,
         "platform": str(binary_manager.detect_platform().key),
         "pinned_version": binary_manager.PINNED_VERSION,
+        "wdr_available": wdr_available,
+        "wdr_path": wdr_path,
     }
 
 

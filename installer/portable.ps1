@@ -19,6 +19,7 @@ $ErrorActionPreference = "Stop"
 
 Write-Host "=== 思路 Silo 便携版打包 ===" -ForegroundColor Cyan
 Write-Host "版本: $Version"
+$InstallerVersion = if ($Version.StartsWith("v")) { $Version } else { "v$Version" }
 
 # 检查 PyInstaller 产物是否存在
 $buildDir = Join-Path $OutputDir "silo"
@@ -60,9 +61,9 @@ Set-Content -Path $readmePath -Value @"
 卸载: 直接删除整个文件夹
 
 注意: 便携版不包含自动更新功能。
-如需自动更新, 请下载安装版: Silo-Setup-$Version.exe
+如需自动更新, 请下载安装版: Silo-Setup-$InstallerVersion.exe
 
-官网: https://github.com/silo-assistant/silo
+官网: https://github.com/yry1816186-pixel/Silo
 "@ -Encoding UTF8
 
 # 打包为 zip

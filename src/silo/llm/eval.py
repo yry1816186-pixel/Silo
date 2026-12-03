@@ -31,7 +31,9 @@
     - recall = 提取且正确的待办 / 期望总数
     - F1 = 2*P*R / (P+R)
 
-CI 在 PR 改 prompt 时跑回归, F1 下降则 fail。
+CI 回归门禁 (``tests/eval/test_eval_regression.py``) 用规则层 mock 跑完整 golden
+set, 验证规则 + 解析层不回退 (F1 < baseline 则 fail); 不消耗 LLM 额度。
+LLM prompt 层的回归由 ``silo eval --real`` 单独跑 (消耗额度, 不进 CI)。
 """
 
 from __future__ import annotations
@@ -44,10 +46,8 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-# 内置 golden set 路径 (随仓库分发, CI 跑)
-DEFAULT_DATASET = (
-    Path(__file__).parent.parent.parent.parent / "tests" / "eval" / "golden" / "messages.jsonl"
-)
+# 内置 golden set 路径 (作为包数据随 wheel/sdist 分发, CI 和安装后均可跑)
+DEFAULT_DATASET = Path(__file__).with_name("eval_data") / "messages.jsonl"
 
 
 @dataclass(frozen=True, slots=True)

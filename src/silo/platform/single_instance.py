@@ -130,8 +130,10 @@ class SingleInstance:
             sys.exit(0)
         si.serve(commands={"REFRESH": do_refresh, "QUIT": do_quit})
 
-    命令格式: 长度前缀 + pickle 序列化的 ``{"cmd": str, "args": dict}``
+    命令格式: 长度前缀 + JSON 序列化的 ``{"cmd": str, "args": dict}``
     响应格式: 同上, ``{"ok": bool, "msg": str, "data": Any}``
+
+    (R0 安全修复: 从 pickle 改为 JSON + 命令白名单, 杜绝本机任意进程 RCE。)
     """
 
     def __init__(

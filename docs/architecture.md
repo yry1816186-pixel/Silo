@@ -34,7 +34,7 @@ Silo 采用严格的分层设计, 每层只依赖下层:
 `silo.core` 不 import 任何 UI 模块。所有业务逻辑可独立测试,
 未来可替换 UI 框架(如换 web 界面)而无需改 core。
 
-### 2. 可插拔数据源
+### 2. 可插拔数据源 {#pluggable-datasources}
 
 数据源通过 `DataSource` 抽象接口接入。新增数据源只需:
 

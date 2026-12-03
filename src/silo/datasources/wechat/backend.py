@@ -70,7 +70,11 @@ class WeChatDataSource(AbstractDataSource):
             description="从本地微信 4.x 客户端的加密数据库增量读取消息",
             icon="💬",
             version="1.0",
-            requires_target_running=False,
+            # Bug 修复: 微信数据源必须依赖微信客户端在运行, 否则读到的只是
+            # 硬盘上的历史 db 快照 —— 会让 Silo 在微信没启动时也能"装作在工作",
+            # 从旧数据生成新待办, 完全失去"读实时消息流"的产品价值。
+            # 之前声明 requires_target_running=False 是错误的, 此处修正。
+            requires_target_running=True,
             target_process_name="Weixin.exe",
             config_fields=[
                 FieldSpec(
@@ -105,15 +109,17 @@ class WeChatDataSource(AbstractDataSource):
 
         # 1. db_dir 检查
         if not self.db_dir:
-            # R3: 尝试自动发现
+            # 尝试自动发现, 把建议放进 details 供 UI 一键采用,
+            # 但未配置本身仍是 ERROR (用户尚未确认数据源)
             from silo.datasources.wechat.discovery import suggest_db_dir
 
             suggested = suggest_db_dir()
+            details["suggested_db_dir"] = str(suggested) if suggested else None
             if suggested:
                 return HealthReport(
-                    status=HealthStatus.WARNING,
-                    message=f"未配置 db_dir, 但发现可用目录: {suggested}",
-                    details={"suggested_db_dir": str(suggested)},
+                    status=HealthStatus.ERROR,
+                    message=f"未配置 db_dir, 发现可用目录: {suggested}",
+                    details=details,
                 )
             return HealthReport(status=HealthStatus.ERROR, message="未配置 db_dir")
         if not Path(self.db_dir).is_dir():
@@ -143,27 +149,34 @@ class WeChatDataSource(AbstractDataSource):
                 details=details,
             )
         # R3: 验证密钥是否正确 (用 key_provider 的 verify_passphrase_against_dbs)
+        # 修复 v3: 三重 bug
+        #   1) glob 只扫顶层 -> 用 rglob (微信4.x db 在 contact/ message/ 子目录)
+        #   2) collect_db_salts 传了 list -> 它期望单个 db_dir: str|Path
+        #   3) verify_passphrase_against_dbs(key, db_dir) 第二参数是目录, 返回 tuple
         try:
             from silo.datasources.wechat.key_provider import (
-                collect_db_salts,
                 parse_passphrase,
                 verify_passphrase_against_dbs,
             )
 
             key = parse_passphrase(self.passphrase_hex)
-            db_files = list(Path(self.db_dir).glob("*.db"))
+            db_files = [
+                p
+                for p in Path(self.db_dir).rglob("*.db")
+                if not p.name.endswith(("-wal", "-shm", "-journal"))
+            ]
             details["db_count"] = len(db_files)
             if db_files:
-                salts = collect_db_salts([str(p) for p in db_files[:5]])
-                if salts:
-                    ok = verify_passphrase_against_dbs(key, salts)
-                    details["passphrase_valid"] = ok
-                    if not ok:
-                        return HealthReport(
-                            status=HealthStatus.ERROR,
-                            message="passphrase 验证失败 (密钥错误或 db 版本不匹配)",
-                            details=details,
-                        )
+                result, _keys = verify_passphrase_against_dbs(key, self.db_dir)
+                details["passphrase_valid"] = result.verified > 0
+                details["passphrase_verified_count"] = result.verified
+                details["passphrase_total"] = result.total
+                if result.verified == 0:
+                    return HealthReport(
+                        status=HealthStatus.ERROR,
+                        message="passphrase 验证失败 (密钥错误或 db 版本不匹配)",
+                        details=details,
+                    )
         except Exception as e:
             details["passphrase_verify_error"] = str(e)
             # 不阻断, 只记日志 (老版本 db 可能格式不同)
@@ -189,6 +202,93 @@ class WeChatDataSource(AbstractDataSource):
             details=details,
         )
 
+    # ---- 详细健康检查 (供重连向导用) ----
+
+    def health_check_detailed(self) -> dict[str, Any]:
+        """返回详细健康状态 (供重连向导 UI 用)。
+
+        与 :meth:`health_check` 不同, 本方法:
+        - 返回结构化字典, 含每一项检查的布尔结果与问题/建议列表
+        - 不抛异常, 任何子检查失败都记入 ``issues``
+        - 适合 UI 直接渲染 (✓/✗ 列表 + 修复建议)
+
+        Returns:
+            ::
+
+                {
+                    "healthy": bool,
+                    "wechat_running": bool,
+                    "db_accessible": bool,
+                    "key_valid": bool,
+                    "issues": list[str],         # ["wechat_not_running", ...]
+                    "fix_suggestions": list[str] # ["启动微信", ...]
+                }
+        """
+        issues: list[str] = []
+        suggestions: list[str] = []
+
+        # 1. 微信运行状态
+        wechat_running = False
+        try:
+            wechat_running = bool(self._is_target_running())
+        except Exception:
+            log.debug("微信运行检测失败", exc_info=True)
+        if not wechat_running:
+            issues.append("wechat_not_running")
+            suggestions.append("启动微信")
+
+        # 2. db 可访问性 (目录存在 + 至少有一个 .db 文件)
+        db_accessible = False
+        try:
+            if self.db_dir and Path(self.db_dir).is_dir():
+                db_files = list(Path(self.db_dir).rglob("*.db"))
+                db_accessible = len(db_files) > 0
+        except Exception:
+            log.debug("db 目录访问检查失败", exc_info=True)
+        if not db_accessible:
+            issues.append("db_locked")
+            suggestions.append("关闭其他占用 db 的进程")
+
+        # 3. 密钥有效性 (passphrase 非空 + 能验证至少一个 db)
+        key_valid = False
+        try:
+            if self.passphrase_hex:
+                from silo.datasources.wechat.key_provider import (
+                    parse_passphrase,
+                    verify_passphrase_against_dbs,
+                )
+
+                key = parse_passphrase(self.passphrase_hex)
+                if db_accessible:
+                    result, _keys = verify_passphrase_against_dbs(key, self.db_dir)
+                    key_valid = result.verified > 0
+                else:
+                    # 无 db 可验证时, 仅检查格式合法
+                    key_valid = len(key) == 32
+        except Exception:
+            log.debug("密钥验证失败", exc_info=True)
+        if not key_valid:
+            issues.append("key_invalid")
+            suggestions.append("重新运行 silo setup")
+
+        # 去重保序 (避免重复建议)
+        seen: set[str] = set()
+        unique_suggestions: list[str] = []
+        for s in suggestions:
+            if s not in seen:
+                seen.add(s)
+                unique_suggestions.append(s)
+
+        healthy = wechat_running and db_accessible and key_valid
+        return {
+            "healthy": healthy,
+            "wechat_running": wechat_running,
+            "db_accessible": db_accessible,
+            "key_valid": key_valid,
+            "issues": issues,
+            "fix_suggestions": unique_suggestions,
+        }
+
     # ---- 增量读取 ----
 
     def _fetch_incremental_impl(
@@ -199,6 +299,16 @@ class WeChatDataSource(AbstractDataSource):
 
         now = int(time.time())
         end_ts = now
+
+        # Bug 修复 (核心): 微信未运行时严禁从硬盘旧快照读数据。
+        # 否则 Silo 会在微信没启动时把上次的历史消息当"新消息"灌进分析器,
+        # 生成毫无意义的待办, 完全丧失产品价值。这里强制守门:
+        # 微信没跑 → 直接返回空 + 发数据源离线事件, 不碰任何 db。
+        if not self._is_target_running():
+            log.warning("微信未运行, 跳过增量读取 (避免用历史 db 快照装作在工作)")
+            self._publish_offline()
+            return [], end_ts
+
         if cursor is None or cursor == 0:
             start_ts = now - lookback_seconds
         else:
@@ -221,6 +331,38 @@ class WeChatDataSource(AbstractDataSource):
         # 2. 解析消息
         windows = self._parse_messages(start_ts, end_ts)
         return windows, end_ts
+
+    # ---- 进程守门 (Bug 修复) ----
+
+    @staticmethod
+    def _is_target_running() -> bool:
+        """检查微信客户端是否在运行 (供增量读取守门)。
+
+        复用 :mod:`companion` 的进程检测, 但本模块对它做软依赖
+        (导入失败时 fail-safe 返回 False, 避免污染纯库调用)。
+        """
+        try:
+            # 用 fast 版本 (psutil + 缓存, <1ms), 避免 tasklist 子进程开销
+            from silo.platform.companion import is_wechat_running_fast
+
+            return is_wechat_running_fast()
+        except Exception:
+            log.debug("微信进程检测失败, fail-safe 视为未运行", exc_info=True)
+            return False
+
+    def _publish_offline(self) -> None:
+        """通知 UI: 微信离线, 当前展示的均为历史数据。"""
+        try:
+            from silo.core.events import EventType, get_event_bus
+
+            get_event_bus().publish(
+                EventType.DATASOURCE_HEALTH_CHANGED,
+                source_id="wechat",
+                status="offline",
+                message="微信未运行, 当前展示历史数据",
+            )
+        except Exception:
+            log.debug("发布离线事件失败", exc_info=True)
 
     def _parse_messages(self, start_ts: int, end_ts: int) -> list[ChatWindow]:
         """从解密目录解析时间窗口内的消息。"""
@@ -259,16 +401,13 @@ class WeChatDataSource(AbstractDataSource):
                 continue
 
             try:
-                id2u = message_parser.load_name2id(conn)
+                id2u = message_parser.load_name2id_cached(db_path)
                 # 兜底: 把 Name2Id 的 username 也加入 names
                 for u in id2u.values():
                     names.setdefault(u, u)
 
                 # 预建 md5(wxid) -> (wxid, display, is_group) 反向索引
-                hash_to_wxid: dict[str, tuple[str, str, bool]] = {}
-                for wxid, display in names.items():
-                    h = hashlib.md5(wxid.encode()).hexdigest()
-                    hash_to_wxid[h] = (wxid, display, wxid.endswith("@chatroom"))
+                hash_to_wxid = message_parser.build_hash_to_wxid(names)
 
                 for table in message_parser.iter_msg_tables(conn):
                     table_hash = table[4:]  # 去 'Msg_'
@@ -371,7 +510,7 @@ class WeChatDataSource(AbstractDataSource):
             except sqlite3.Error:
                 continue
             try:
-                id2u = message_parser.load_name2id(conn)
+                id2u = message_parser.load_name2id_cached(db_path)
                 for u in id2u.values():
                     names.setdefault(u, u)
                 display = names.get(chat_id, chat_id)
@@ -426,3 +565,5 @@ class WeChatDataSource(AbstractDataSource):
 
 
 __all__ = ["WeChatDataSource"]
+
+# <<PATCH-BE-FAST-MARKER>>

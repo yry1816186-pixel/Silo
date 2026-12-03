@@ -91,12 +91,19 @@ jobs:
       - name: Run tests
         run: pytest -m "not llm" --cov-report=xml --junitxml=test-results.xml
 
+      # Track C: 性能基准 — 阈值守护热路径延迟 (repo/scoring/parser/agent)
+      # 单独 step 让性能退化在 CI 上显式可见, 不被主测试套件淹没。
+      - name: Performance benchmarks
+        run: pytest tests/bench/ -m benchmark -v --no-cov
+
       - name: Upload coverage to Codecov
         if: matrix.os == 'windows-latest' && matrix.python == '3.12'
         uses: codecov/codecov-action@v4
         with:
           files: ./coverage.xml
-          fail_ci_if_error: false
+          # Phase 5: 覆盖率上传失败视为 CI 失败 (质量门禁)
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Upload test results
         if: always()
@@ -123,6 +130,32 @@ jobs:
           pip-audit -r requirements.txt --strict
 
   # -----------------------------------------------------------------------
+  # 3b. 翻译校验 (i18n) — 确保 .qm 与源码同步
+  # -----------------------------------------------------------------------
+  i18n:
+    name: Translations Sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install PySide6
+        run: |
+          python -m pip install --upgrade pip
+          pip install PySide6
+      - name: Compile & verify translations
+        run: |
+          # 重新编译 .ts → .qm, 若结果与仓库不一致说明 .qm 过期 (CI 失败)
+          python scripts/update_translations.py --lang en-US --compile
+          if ! git diff --exit-code -- src/silo/ui/resources/i18n/; then
+            echo "::error::翻译文件 .qm 与 .ts 源不同步, 请本地跑 update_translations.py --compile 后提交"
+            exit 1
+          fi
+
+  # -----------------------------------------------------------------------
   # 4. 构建检查 (确保打包元数据有效)
   # -----------------------------------------------------------------------
   build-check:
@@ -142,6 +175,18 @@ jobs:
         run: |
           pip install dist/*.whl
           python -c "import silo; print(silo.__version__)"
+      - name: Verify packaged UI resources
+        run: |
+          python - <<'PY'
+          from importlib import resources
+
+          root = resources.files("silo.ui.resources")
+          icons = sorted((root / "icons").glob("*.svg"))
+          illustrations = sorted((root / "illustrations").glob("*.svg"))
+          assert len(icons) >= 50, f"missing packaged icons: found {len(icons)}"
+          assert len(illustrations) >= 6, f"missing packaged illustrations: found {len(illustrations)}"
+          print(f"packaged UI resources OK: {len(icons)} icons, {len(illustrations)} illustrations")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: dist

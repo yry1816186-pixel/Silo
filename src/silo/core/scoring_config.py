@@ -53,7 +53,7 @@ def chinese_patterns() -> SignalPatterns:
         action=re.compile(
             r"(提交|上交|交一下|发给|发送|回复|确认|完成|做准备|准备|带上|填写|填一下|"
             r"报名|注册|上传|下载|打印|签字|签一下|检查|修改|更新|联系我|通知大家|"
-            r"记得去|别忘了|赶紧去|尽快)"
+            r"记得去|别忘了|赶紧去|尽快|开会|开个会|会议)"
         ),
         ad=re.compile(
             r"(狂欢|促销|优惠|折扣|秒杀|抢购|福利|红包|抽奖|免费领|点击链接|关注公众号|扫码)"
@@ -143,6 +143,13 @@ class ScoringConfig:
     dismiss_delta: float = -5.0
     done_delta: float = 3.0
     dismiss_pattern_len: int = 12  # 提取的特征串长度
+
+    # 发送人可信度衰减 (trust_score 0.0=完全不可信, 1.0=完全可信)
+    # 最终分 = 原始分 * (sender_trust_min_factor + (1-min_factor) * trust)
+    # trust=0.0 → factor=0.3 (大幅衰减); trust=1.0 → factor=1.0 (不衰减);
+    # trust=0.5 (默认中性) → factor=0.65
+    sender_trust_min_factor: float = 0.3
+    sender_trust_neutral: float = 0.5  # 默认中性 (无反馈数据)
 
     # 信号正则 (语言相关)
     patterns: SignalPatterns = field(default_factory=chinese_patterns)

@@ -25,7 +25,7 @@ import contextlib
 import logging
 import threading
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from silo.datasources.base import AbstractDataSource, DataSourceMeta
@@ -134,7 +134,11 @@ def load_builtin_backends() -> None:
     from silo.datasources.manual.backend import ManualDataSource
     from silo.datasources.wechat.backend import WeChatDataSource
 
-    for source_id, cls in [("wechat", WeChatDataSource), ("manual", ManualDataSource)]:
+    builtins = (
+        ("wechat", cast("type[AbstractDataSource]", WeChatDataSource)),
+        ("manual", cast("type[AbstractDataSource]", ManualDataSource)),
+    )
+    for source_id, cls in builtins:
         if source_id not in registry:
             with contextlib.suppress(ValueError):
                 registry.register(
@@ -168,7 +172,12 @@ def discover_plugin_backends() -> dict[str, str]:
     except TypeError:
         # Python 3.8/3.9 的 entry_points 签名不同
         try:
-            eps = entry_points().get(ENTRY_POINT_GROUP, [])
+            all_eps = cast(Any, entry_points())
+            eps = (
+                all_eps.select(group=ENTRY_POINT_GROUP)
+                if hasattr(all_eps, "select")
+                else all_eps.get(ENTRY_POINT_GROUP, ())
+            )
         except Exception:
             log.debug("entry_points() 调用失败", exc_info=True)
             return loaded
@@ -178,7 +187,7 @@ def discover_plugin_backends() -> dict[str, str]:
 
     for ep in eps:
         try:
-            cls = ep.load()
+            cls = cast("type[AbstractDataSource]", ep.load())
             source_tag = f"plugin:{ep.value.split(':')[0] if ':' in ep.value else ep.name}"
             registry.register(ep.name, cls, source=source_tag, overwrite=True)
             loaded[ep.name] = source_tag

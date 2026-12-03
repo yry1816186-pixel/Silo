@@ -16,7 +16,13 @@ from silo.llm.errors import (
     RateLimitError,
 )
 from silo.llm.gateway import GatewayConfig, LLMGateway
-from silo.llm.provider import ChatMessage, ChatResponse, LLMProviderBase
+from silo.llm.provider import (
+    ChatMessage,
+    ChatResponse,
+    JSONDict,
+    LLMProviderBase,
+    ToolChoice,
+)
 
 
 class _MockProvider(LLMProviderBase):
@@ -53,6 +59,8 @@ class _MockProvider(LLMProviderBase):
         temperature: float = 0.2,
         max_tokens: int = 600,
         timeout: int = 120,
+        tools: list[JSONDict] | None = None,
+        tool_choice: ToolChoice = None,
     ) -> ChatResponse:
         self.call_count += 1
         self.calls.append(
@@ -61,6 +69,8 @@ class _MockProvider(LLMProviderBase):
                 "temperature": temperature,
                 "max_tokens": max_tokens,
                 "timeout": timeout,
+                "tools": tools,
+                "tool_choice": tool_choice,
             }
         )
         if not self._responses:
@@ -304,3 +314,17 @@ def test_health_check_unreachable(local_config: LLMConfig, budget: TokenBudget) 
     assert report.configured is True
     assert report.reachable is False
     assert "connection refused" in report.error
+
+
+@pytest.mark.unit
+def test_health_check_empty_probe_is_unreachable(
+    local_config: LLMConfig, budget: TokenBudget
+) -> None:
+    """健康探针返回空内容时不能假装可达。"""
+    provider = _MockProvider(responses=[ChatResponse(content="", model="x")])
+    gw = LLMGateway(provider=provider, config=local_config, budget=budget)
+    report = gw.health_check()
+    assert report.configured is True
+    assert report.reachable is False
+    assert report.ok is False
+    assert "empty" in report.error.lower()

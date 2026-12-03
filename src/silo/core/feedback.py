@@ -19,6 +19,7 @@ v2 改进:
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 
 from silo.core.models import Todo, TodoStatus
@@ -74,6 +75,7 @@ def record_dismiss(
         if pattern and todo.source_wxid:
             repo.add_feedback(
                 source_wxid=todo.source_wxid,
+                sender_id=todo.source_sender_id or "",
                 text_pattern=pattern,
                 action="dismiss",
             )
@@ -105,6 +107,7 @@ def record_done(
         if pattern and todo.source_wxid:
             repo.add_feedback(
                 source_wxid=todo.source_wxid,
+                sender_id=todo.source_sender_id or "",
                 text_pattern=pattern,
                 action="done",
             )
@@ -184,6 +187,31 @@ class SenderStats:
         return self.done_count / total
 
 
+def get_sender_stats(repo: Repository, sender_id: str, source_wxid: str = "") -> SenderStats:
+    """查询发送人反馈画像 (聚合 dismiss/done 计数)。
+
+    用于 importance 层: 低可信发送人 (历史多 dismiss) 的消息分数被衰减,
+    减少误报。
+
+    Args:
+        repo: 持久层。
+        sender_id: 发送人 id。
+        source_wxid: 可选, 限定会话; 空则跨所有会话。
+
+    Returns:
+        :class:`SenderStats`, trust_score 反映该发送人历史可信度。
+    """
+    if not sender_id:
+        return SenderStats(sender_id="", dismiss_count=0, done_count=0)
+    counts = repo.get_sender_feedback_stats(sender_id, source_wxid)
+    return SenderStats(
+        sender_id=sender_id,
+        dismiss_count=counts.get("dismiss", 0),
+        done_count=counts.get("done", 0),
+        last_feedback_ts=time.time(),
+    )
+
+
 def feedback_weight(rule_count: int, age_seconds: float) -> float:
     """反馈规则的当前权重 (时间衰减 + count 缩放)。
 
@@ -199,7 +227,7 @@ def feedback_weight(rule_count: int, age_seconds: float) -> float:
     count_factor = min(1.0, (rule_count + 1) / 50.0)
     # 时间衰减: 半衰期 30 天
     decay = 0.5 ** (age_seconds / (30 * 86400))
-    return count_factor * decay
+    return float(count_factor * decay)
 
 
 # ---------------------------------------------------------------------------
@@ -264,6 +292,7 @@ __all__ = [
     "SenderStats",
     "extract_pattern",
     "feedback_weight",
+    "get_sender_stats",
     "record_dismiss",
     "record_done",
     "record_todo_dismiss_by_id",

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" fill="none">
+      <path d="M60 24l34 60H26l34-60z" stroke="__ACCENT__" stroke-width="2" stroke-linejoin="round"/>
+      <line x1="60" y1="50" x2="60" y2="68" stroke="__ACCENT__" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="60" cy="78" r="2.5" fill="__ACCENT__"/>
+    </svg>

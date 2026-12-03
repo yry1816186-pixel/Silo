@@ -15,6 +15,9 @@ on:
 permissions:
   contents: write
 
+env:
+  RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
 jobs:
   build-windows:
     name: Build Windows Installers
@@ -23,6 +26,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Validate release tag
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+([-.]?[0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag: $env:RELEASE_TAG"
+          }
+          git rev-parse "$($env:RELEASE_TAG)^{commit}" | Out-Null
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -34,40 +46,72 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[build,dev]"
 
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          "${env:ProgramFiles(x86)}\Inno Setup 6" |
+            Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: Download Rust backend binary
         run: python scripts/download_rust_backend.py --platform windows
 
       - name: Verify Rust backend signature
         run: python scripts/verify_rust_backend.py
 
+      - name: Compile translations (.ts → .qm)
+        # Phase 5: 构建前编译翻译, 确保打包的 .qm 与源码 tr() 同步
+        run: python scripts/update_translations.py --lang en-US --compile
+
       - name: Build with PyInstaller
         run: pyinstaller installer/silo.spec --clean --noconfirm
 
       - name: Sign executable (if cert available)
-        if: env.SIGNING_CERT != ''
         env:
           SIGNING_CERT: ${{ secrets.WINDOWS_SIGNING_CERT }}
           SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+        shell: pwsh
         run: |
-          echo "$SIGNING_CERT" | base64 -d > cert.pfx
-          & "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22000.0\x64\signtool.exe" `
-            sign /f cert.pfx /p "$env:SIGNING_PASSWORD" `
+          if (-not $env:SIGNING_CERT) {
+            Write-Host "WINDOWS_SIGNING_CERT not configured; skipping executable signing."
+            exit 0
+          }
+
+          $certPath = Join-Path $env:RUNNER_TEMP "silo-signing-cert.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:SIGNING_CERT))
+
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" `
+              -Filter signtool.exe -Recurse |
+            Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $signtool) {
+            throw "signtool.exe not found"
+          }
+
+          & $signtool.FullName `
+            sign /f $certPath /p "$env:SIGNING_PASSWORD" `
             /tr http://timestamp.digicert.com /td sha256 /fd sha256 `
-            dist/silo/silo.exe
+            dist\silo\silo.exe
 
       - name: Build Inno Setup installer
-        run: iscc installer/silo.iss
+        shell: pwsh
+        run: |
+          $version = $env:RELEASE_TAG.TrimStart("v")
+          $outputDir = (Resolve-Path dist).Path
+          iscc "/DMyAppVersion=$version" "/DMyAppVersionTag=$env:RELEASE_TAG" "/DMyOutputDir=$outputDir" installer/silo.iss
 
       - name: Create portable zip
-        run: powershell -Command "Compress-Archive -Path dist\silo\* -DestinationPath dist\Silo-Portable-${{ github.ref_name }}.zip"
+        shell: pwsh
+        run: Compress-Archive -Path dist\silo\* -DestinationPath "dist\Silo-Portable-$env:RELEASE_TAG.zip"
 
       - name: Generate latest.yml (for auto-updater)
-        run: python scripts/generate_manifest.py --version ${{ github.ref_name }}
+        run: python scripts/generate_manifest.py --version ${{ env.RELEASE_TAG }}
 
       - name: Sign manifests
         env:
-          SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: python scripts/sign_manifests.py
+          SILO_UPDATE_SIGNING_KEY: ${{ secrets.SILO_UPDATE_SIGNING_KEY || secrets.UPDATE_SIGNING_KEY }}
+        run: python scripts/sign_manifests.py --require-key
 
       - uses: actions/upload-artifact@v4
         with:
@@ -87,6 +131,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -97,12 +142,20 @@ jobs:
         id: changelog
         run: |
           # 从 git log 生成自上次 tag 以来的 changelog
-          PREV=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          CURRENT_COMMIT=$(git rev-list -n 1 "$RELEASE_TAG")
+          PREV=$(git describe --tags --abbrev=0 "${CURRENT_COMMIT}^" 2>/dev/null || true)
           if [ -z "$PREV" ]; then
-            BODY=$(git log --pretty=format:"- %s (%h)" HEAD~50..HEAD)
+            BODY=$(git log --pretty=format:"- %s (%h)" -n 50 "$CURRENT_COMMIT")
+            COMPARE_URL="https://github.com/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}"
           else
-            BODY=$(git log --pretty=format:"- %s (%h)" ${PREV}..HEAD)
+            BODY=$(git log --pretty=format:"- %s (%h)" "${PREV}..${CURRENT_COMMIT}")
+            COMPARE_URL="https://github.com/${GITHUB_REPOSITORY}/compare/${PREV}...${RELEASE_TAG}"
           fi
+          if [ -z "$BODY" ]; then
+            BODY="- No commits found in this release range."
+          fi
+          echo "prev=${PREV}" >> "$GITHUB_OUTPUT"
+          echo "compare_url=${COMPARE_URL}" >> "$GITHUB_OUTPUT"
           echo "body<<EOF" >> "$GITHUB_OUTPUT"
           echo "$BODY" >> "$GITHUB_OUTPUT"
           echo "EOF" >> "$GITHUB_OUTPUT"
@@ -115,8 +168,9 @@ jobs:
             dist/*.zip
             dist/*.yml
             dist/*.sig
+          tag_name: ${{ env.RELEASE_TAG }}
           body: |
-            ## 思路 Silo ${{ github.ref_name }}
+            ## 思路 Silo ${{ env.RELEASE_TAG }}
 
             ### 安装
 
@@ -126,16 +180,16 @@ jobs:
             ### 🇨🇳 国内下载加速
 
             GitHub 下载慢?使用镜像:
-            - 阿里云: `https://mirrors.aliyun.com/github-release/silo-assistant/silo/${{ github.ref_name }}/`
-            - USTC: `https://mirrors.ustc.edu.cn/github-release/silo-assistant/silo/`
+            - 阿里云: `https://mirrors.aliyun.com/github-release/yry1816186-pixel/Silo/${{ env.RELEASE_TAG }}/`
+            - USTC: `https://mirrors.ustc.edu.cn/github-release/yry1816186-pixel/Silo/`
 
             ### Changes
 
             ${{ steps.changelog.outputs.body }}
 
-            **Full Changelog**: https://github.com/${{ github.repository }}/compare/${{ steps.changelog.outputs.prev }}...${{ github.ref_name }}
+            **Full Changelog**: ${{ steps.changelog.outputs.compare_url }}
           draft: false
-          prerelease: ${{ contains(github.ref_name, 'a') || contains(github.ref_name, 'b') || contains(github.ref_name, 'rc') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, 'a') || contains(env.RELEASE_TAG, 'b') || contains(env.RELEASE_TAG, 'rc') }}
           generate_release_notes: true
 
   mirror-docs:

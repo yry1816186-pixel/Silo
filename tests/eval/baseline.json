@@ -1,0 +1,10 @@
+{
+  "f1": 0.823,
+  "precision": 0.919,
+  "recall": 0.745,
+  "title_accuracy": 1.0,
+  "due_parse_rate": 0.881,
+  "recorded_at": "2026-06-22",
+  "prompt_version": "3.1.0-zh",
+  "note": "analyzer intelligence upgrade baseline — 规则层 mock 基准 (201 cases); prompt 3.0.0→3.1.0 bump 系 P1-8 间接注入防御, 规则层未变故各项指标不变"
+}

@@ -1,8 +1,8 @@
 site_name: 思路 Silo 文档
 site_description: 本地优先的智能事务助手
-site_url: https://silo-assistant.github.io/silo
-repo_url: https://github.com/silo-assistant/silo
-repo_name: silo-assistant/silo
+site_url: https://yry1816186-pixel.github.io/Silo
+repo_url: https://github.com/yry1816186-pixel/Silo
+repo_name: yry1816186-pixel/Silo
 edit_uri: edit/main/docs/
 
 theme:
@@ -41,6 +41,9 @@ nav:
       - 概述: data-sources/index.md
       - 聊天客户端: data-sources/wechat.md
       - 手动导入: data-sources/manual.md
+  - API 参考:
+      - silo.core: reference/core.md
+      - silo.llm: reference/llm.md
   - 故障排查: troubleshooting.md
   - 法律说明: legal.md
 
@@ -63,12 +66,30 @@ markdown_extensions:
 plugins:
   - search:
       lang:
-        - ja
+        - zh
         - en
+  # mkdocstrings: 从 docstring 自动生成 API 参考文档 (Phase 5)
+  # 需 pip install mkdocstrings[python]
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [src]
+          options:
+            show_source: false
+            show_root_heading: true
+            show_signature_annotations: true
+            separate_signature: true
+            heading_level: 2
+            docstring_style: google
+            members_order: source
+            filters:
+              - "!^_"
+            merge_init_into_class: true
 
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/silo-assistant/silo
+      link: https://github.com/yry1816186-pixel/Silo
 
 copyright: Copyright &copy; 2026 思路 Silo Contributors (AGPL-3.0)

@@ -122,12 +122,16 @@ $RECYCLE.BIN/
 
 # ---- 临时与探针文件 ----
 _*.txt
+_*.py
 _probe*.py
 _spec.txt
 _tmp/
 tmp/
 *.tmp
 *.bak
+
+# ---- 开发数据 (本地运行产物, 不提交) ----
+_dev_data/
 
 # ---- 文档构建 ----
 site/

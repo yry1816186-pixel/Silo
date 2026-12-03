@@ -131,7 +131,7 @@ silo data clear-cache
 
 ## 获取帮助
 
-- 📖 [完整文档](https://silo-assistant.github.io/silo)
-- 🐛 [报告 Bug](https://github.com/silo-assistant/silo/issues/new?template=bug_report.md)
-- 💬 [参与讨论](https://github.com/silo-assistant/silo/discussions)
+- 📖 [完整文档](https://yry1816186-pixel.github.io/Silo)
+- 🐛 [报告 Bug](https://github.com/yry1816186-pixel/Silo/issues/new?template=bug_report.md)
+- 💬 [参与讨论](https://github.com/yry1816186-pixel/Silo/discussions)
 - 📧 [安全问题](mailto:security@silo-assistant.dev)

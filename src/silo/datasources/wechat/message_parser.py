@@ -22,6 +22,7 @@ import hashlib
 import logging
 import re
 import sqlite3
+import threading
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from pathlib import Path
@@ -31,6 +32,36 @@ import zstandard as zstd
 from silo.datasources.base import MessageType, RawMessage
 
 log = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# mtime 感知的解析缓存
+# ---------------------------------------------------------------------------
+# 微信增量轮询 (默认 ~30s) 会反复调用 load_names_from_contact_db /
+# load_name2id, 每次都重新打开 SQLite 并扫全表 —— 在 contact.db 很大时
+# (几千联系人) 单次开销可观。这里加一层基于 (path, mtime, size) 的轻量
+# TTL 缓存: 文件未变化则秒回缓存值, 文件被微信重写 (mtime/size 变了)
+# 立即失效重算。线程安全 (silo scheduler + agent 可能并发调用)。
+
+_NAMES_CACHE: dict[tuple[str, int, int], dict[str, str]] = {}
+_NAME2ID_CACHE: dict[tuple[str, int, int], dict[int, str]] = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def _cache_key(path: Path) -> tuple[str, int, int] | None:
+    """构造缓存键 (path, mtime_ns, size); 文件不存在返回 None。"""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (str(path), st.st_mtime_ns, st.st_size)
+
+
+def clear_parser_cache() -> None:
+    """清空解析缓存 (测试 / 配置切换时调用)。"""
+    with _CACHE_LOCK:
+        _NAMES_CACHE.clear()
+        _NAME2ID_CACHE.clear()
+
 
 # 消息基础类型常量 (微信 4.x)
 T_TEXT = 1
@@ -232,9 +263,32 @@ def load_names_from_contact_db(
     真实微信 4.x contact 表字段: username, nick_name, remark, local_type, ...
     (注意是 nick_name 不是 nickname)。local_type=3 是群成员记录, 需过滤。
     本函数对 schema 差异做了容错: 先查 PRAGMA table_info 决定可用列。
+
+    结果按 (path, mtime, size) 缓存 —— 增量轮询时 contact.db 通常不变,
+    直接秒回缓存, 避免重复扫表。调用方可安全 mutate 返回值 (内部已 copy)。
     """
-    names: dict[str, str] = {}
     contact_db = Path(decrypted_dir) / "contact" / "contact.db"
+
+    # 缓存命中检查
+    key = _cache_key(contact_db)
+    if key is not None:
+        with _CACHE_LOCK:
+            cached = _NAMES_CACHE.get(key)
+        if cached is not None:
+            return dict(cached)  # 防止调用方 mutate 污染缓存
+
+    names = _load_names_uncached(contact_db)
+
+    # 写缓存 (key 为 None 时 = 文件不存在, 不缓存)
+    if key is not None:
+        with _CACHE_LOCK:
+            _NAMES_CACHE[key] = dict(names)
+    return names
+
+
+def _load_names_uncached(contact_db: Path) -> dict[str, str]:
+    """实际的 contact.db 读取 (无缓存)。"""
+    names: dict[str, str] = {}
     if not contact_db.exists():
         return names
 
@@ -323,7 +377,11 @@ def load_names_from_contact_db(
 
 
 def load_name2id(conn: sqlite3.Connection) -> dict[int, str]:
-    """message_N.db 里的 Name2Id 表: rowid -> username。"""
+    """message_N.db 里的 Name2Id 表: rowid -> username。
+
+    纯函数 (不缓存) —— 用于调用方已持有 connection 的场景。
+    热路径 (轮询) 请优先用 :func:`load_name2id_cached`。
+    """
     out: dict[int, str] = {}
     try:
         rows = conn.execute("SELECT rowid, user_name FROM Name2Id").fetchall()
@@ -332,6 +390,47 @@ def load_name2id(conn: sqlite3.Connection) -> dict[int, str]:
     for rowid, user_name in rows:
         if user_name:
             out[rowid] = user_name
+    return out
+
+
+def load_name2id_cached(db_path: str | Path) -> dict[int, str]:
+    """:func:`load_name2id` 的 mtime 感知缓存版本 (按 db 路径)。
+
+    增量轮询时同一个 message_N.db 会被反复打开; Name2Id 表内容稳定,
+    缓存命中可省掉一次 SELECT。文件 mtime/size 变化时自动失效。
+    """
+    path = Path(db_path)
+    key = _cache_key(path)
+    if key is not None:
+        with _CACHE_LOCK:
+            cached = _NAME2ID_CACHE.get(key)
+        if cached is not None:
+            return dict(cached)
+
+    out: dict[int, str] = {}
+    try:
+        conn = sqlite3.connect(path)
+        out = load_name2id(conn)
+        conn.close()
+    except sqlite3.Error:
+        return out
+
+    if key is not None:
+        with _CACHE_LOCK:
+            _NAME2ID_CACHE[key] = dict(out)
+    return out
+
+
+def build_hash_to_wxid(names: dict[str, str]) -> dict[str, tuple[str, str, bool]]:
+    """预建 ``md5(wxid) -> (wxid, display, is_group)`` 反向索引。
+
+    微信 message_N.db 的表名是 ``Msg_<md5(wxid)>``, 解析时需要按表名反查
+    会话信息。本函数把 O(n) 的构建集中到一处, 避免在多处热路径里重复。
+    """
+    out: dict[str, tuple[str, str, bool]] = {}
+    for wxid, display in names.items():
+        h = hashlib.md5(wxid.encode()).hexdigest()
+        out[h] = (wxid, display, wxid.endswith("@chatroom"))
     return out
 
 
@@ -462,10 +561,13 @@ __all__ = [
     "T_VIDEO",
     "T_VOICE",
     "T_VOIP",
+    "build_hash_to_wxid",
+    "clear_parser_cache",
     "decompress",
     "derive_self_username",
     "iter_msg_tables",
     "load_name2id",
+    "load_name2id_cached",
     "load_names_from_contact_db",
     "message_fingerprint",
     "parse_file_message",

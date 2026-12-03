@@ -38,8 +38,12 @@
 
 ## 执行
 
-辱骂、骚扰或其他不可接受的行为可通过私密联系维护团队:
-**conduct@silo-assistant.dev**(占位)。
+辱骂、骚扰或其他不可接受的行为可通过私密渠道联系维护团队:
+
+- 📧 邮箱: `security@silo.yry1816186-pixel.dev` (或维护者公开的 GitHub 邮箱)
+- 💬 GitHub 私信: [@yry1816186-pixel](https://github.com/yry1816186-pixel)
+- 🔒 严重事件可走 GitHub 私密安全建议 (Security Advisories)
+
 所有投诉都会被及时、公正地审查和处理。
 
 ## 来源

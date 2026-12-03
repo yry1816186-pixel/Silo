@@ -97,15 +97,23 @@ _WIN_REGISTRY_KEYS = [
 ]
 
 _WIN_DATA_DIRS = [
-    # 微信 4.x: Documents/xwechat_files
+    # 微信 4.x: 用户可自定义数据目录, 按优先级尝试
+    # 1. 环境变量显式指定 (最高优先级)
+    *([Path(p) for p in [os.environ.get("SILO_WECHAT_DATA_DIR", "")] if p]),
+    # 2. 默认 Documents/xwechat_files
     Path(os.environ.get("USERPROFILE", "~")) / "Documents" / "xwechat_files",
-    # 兜底: APPDATA
+    # 3. D 盘 (常见自定义位置)
+    Path("D:/xwechat_files"),
+    Path("D:/微信/xwechat_files"),
+    Path("D:/微信chat/xwechat_files"),
+    # 4. 兜底: APPDATA
     Path(os.environ.get("APPDATA", "")) / ".." / "Documents" / "xwechat_files",
 ]
 
 _WIN_V3_DATA_DIRS = [
     # 微信 3.x: Documents/WeChat Files
     Path(os.environ.get("USERPROFILE", "~")) / "Documents" / "WeChat Files",
+    Path("D:/WeChat Files"),
 ]
 
 
@@ -182,8 +190,18 @@ def _scan_accounts(data_root: Path, version: WeChatVersion) -> list[WeChatAccoun
             if not wxid_dir.is_dir():
                 continue
             wxid = wxid_dir.name
-            # 跳过非账号目录 (如 All Users, Applet, Documents 等)
-            if wxid in {"All Users", "Applet", "Documents", "Help", "Remote", "BackupFiles"}:
+            # 跳过非账号目录 (如 All Users, Applet, Documents, all_users, Backup, Finderlive 等)
+            if wxid.lower() in {
+                "all users",
+                "applet",
+                "documents",
+                "help",
+                "remote",
+                "backupfiles",
+                "backup",
+                "finderlive",
+                "all_users",
+            }:
                 continue
             db_storage = wxid_dir / db_subdir
             if not db_storage.exists():
@@ -194,7 +212,12 @@ def _scan_accounts(data_root: Path, version: WeChatVersion) -> list[WeChatAccoun
                         continue
                 else:
                     continue
+            # v4 实际布局: db_storage/<category>/*.db (message/, contact/, session/...)
+            # 也兼容老布局: db_storage/*.db (直接在 db_storage 下)
             db_files = list(db_storage.glob("*.db"))
+            if not db_files:
+                # 尝试递归找子目录里的 db (微信 4.x 实际布局)
+                db_files = list(db_storage.rglob("*.db"))
             if not db_files:
                 continue
             # last_modified: 取最新的 db 文件 mtime
@@ -253,19 +276,21 @@ def _discover_windows(result: WeChatInstallation) -> None:
         if exe.exists():
             result.exe_path = exe
 
-    # 扫描账号
-    # R3: 同时尝试两个版本的目录 (用户可能升级过)
+    # 扫描账号: 遍历所有候选数据目录 (用户可能把数据放在 D 盘等自定义位置)
+    # v4 和 v3 目录都尝试, 找到账号就停止
     all_dirs = _WIN_DATA_DIRS + _WIN_V3_DATA_DIRS
-    for data_root in all_dirs[:1] if version != WeChatVersion.UNKNOWN else all_dirs:
+    for data_root in all_dirs:
         if not data_root.exists():
             continue
         detected_version = (
-            WeChatVersion.V4 if "xwechat_files" in str(data_root) else WeChatVersion.V3
+            WeChatVersion.V4 if "xwechat_files" in str(data_root).lower() else WeChatVersion.V3
         )
         accounts = _scan_accounts(data_root, detected_version)
-        result.accounts.extend(accounts)
-        if accounts and result.version == WeChatVersion.UNKNOWN:
-            result.version = detected_version
+        if accounts:
+            result.accounts.extend(accounts)
+            if result.version == WeChatVersion.UNKNOWN:
+                result.version = detected_version
+            break  # 找到账号就停止, 不继续扫其它目录
 
     if not result.accounts and not result.install_dir:
         result.errors.append("未找到微信安装或数据目录, 请确认微信已安装并登录过至少一次")
@@ -311,7 +336,9 @@ def _discover_linux(result: WeChatInstallation) -> None:
 
 def suggest_db_dir() -> Path | None:
     """便捷封装: 返回最可能活跃账号的 db_storage 目录 (None=未发现)。"""
-    inst = discover()
+    live = sys.modules.get(__name__)
+    current_discover = getattr(live, "discover", discover) if live is not None else discover
+    inst = current_discover()
     primary = inst.primary_account
     return primary.db_storage_dir if primary else None
 

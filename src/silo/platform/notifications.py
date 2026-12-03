@@ -1,4 +1,4 @@
-"""跨平台原生通知 (R4 新增)。
+"""跨平台原生通知 (R4 新增; F5 修复线程安全)。
 
 v1 完全缺失此模块 (README 宣传"原生通知"但无任何代码), 新高优待办静默出现,
 窗口隐藏时零提醒 —— 产品核心价值落空。
@@ -8,7 +8,10 @@ v2 实现三层降级:
     2. 退回到 QSystemTrayIcon.showMessage (Qt 内置, 跨平台兜底)
     3. 再退回到日志 (无 GUI 环境/headless)
 
-线程安全: 所有方法可在任意线程调用, 内部用 Qt 信号 marshal 到主线程。
+F5 线程安全修复: v2 docstring 声称"任意线程可调用, 内部 marshal", 但实际把
+marshal 责任推给调用方 —— 后台线程 (如调度器) 直接调 ``showMessage`` 会崩 Qt。
+v3 引入 :class:`_NotifyRelay` (QObject + Signal), 在 :func:`notify` 内自动检测
+当前线程, 非主线程则走信号 marshal。
 """
 
 from __future__ import annotations
@@ -16,9 +19,10 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QSystemTrayIcon
@@ -26,9 +30,12 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class Notification:
-    """一条通知 (跨平台抽象)。"""
+    """一条通知 (跨平台抽象)。
+
+    注: v3 从 frozen 改为可变, 以便 relay 复用同一对象 (on_click 回调保持引用)。
+    """
 
     title: str
     body: str = ""
@@ -36,6 +43,74 @@ class Notification:
     on_click: Callable[[], None] | None = None
     #: 通知级别 (影响图标/声音); "info" / "warning" / "error"
     level: str = "info"
+
+
+# ---------------------------------------------------------------------------
+# F5: 跨线程信号中转 (让 notify 真正线程安全)
+# ---------------------------------------------------------------------------
+
+
+class _NotifyRelay:
+    """通知信号中转器。
+
+    惰性创建 QObject (避免 import 时无 QApplication), 首次从非主线程调用
+    :func:`notify` 时初始化。signal 携带 Notification, 主线程槽真正发送。
+    """
+
+    def __init__(self) -> None:
+        self._initialized: bool = False
+        self._lock = threading.Lock()
+        self._obj: Any | None = None
+
+    def _ensure_init(self) -> None:
+        """惰性初始化 QObject + Signal (需 QApplication 已存在)。"""
+        if self._initialized:
+            return
+        with self._lock:
+            try:
+                from PySide6.QtCore import QObject, Signal
+
+                class _Emitter(QObject):
+                    notify_signal = Signal(object)  # 携带 Notification
+
+                self._obj = _Emitter()
+                self._obj.notify_signal.connect(self._on_main_thread)
+                self._initialized = True
+            except Exception:
+                log.debug("NotifyRelay 初始化失败 (无 QApplication?)", exc_info=True)
+                self._initialized = False
+
+    def forward(self, notif: Notification) -> bool:
+        """从任意线程转发通知到主线程。返回 True 表示已转发。"""
+        self._ensure_init()
+        if not self._initialized:
+            return False
+        try:
+            if self._obj is None:
+                return False
+            self._obj.notify_signal.emit(notif)
+            return True
+        except Exception:
+            log.debug("通知信号 emit 失败", exc_info=True)
+            return False
+
+    def _on_main_thread(self, notif: Notification) -> None:
+        """主线程槽: 真正发送通知 (此时已在主线程, 安全调用 showMessage)。"""
+        if _global_notifier is not None:
+            _global_notifier._send_direct(notif)  # noqa: SLF001
+
+
+_relay = _NotifyRelay()
+
+
+def _is_main_thread() -> bool:
+    """当前是否在主线程。"""
+    return threading.current_thread() is threading.main_thread()
+
+
+def _platform_name() -> str:
+    """返回平台名, 避免类型检查器折叠跨平台分支。"""
+    return sys.platform
 
 
 class Notifier:
@@ -53,11 +128,12 @@ class Notifier:
 
     def _detect_method(self) -> str:
         """检测最佳通知方式: native > tray > log。"""
+        platform = _platform_name()
         # 1. 尝试平台原生
-        if sys.platform == "win32":
+        if platform == "win32":
             # Windows 10+ toast (实际发送时优先用 QSystemTrayIcon 兜底, 更可靠)
             return "windows_toast"
-        if sys.platform == "darwin":
+        if platform == "darwin":
             return "macos_nc"
         # Linux: 检查 notify-send 是否可用
         try:
@@ -84,8 +160,20 @@ class Notifier:
     def notify(self, notif: Notification) -> bool:
         """发送一条通知。返回是否成功 (失败则降级)。
 
-        线程安全: 可在任意线程调用。
+        F5: 真正线程安全。非主线程调用时自动通过 :class:`_NotifyRelay` marshal
+        到主线程 (修复 v2 把 marshal 责任甩给调用方的缺陷)。
         """
+        # 非主线程 → 走信号中转 (showMessage 必须在主线程)
+        if not _is_main_thread():
+            if _relay.forward(notif):
+                return True
+            # relay 不可用 (无 QApplication): 退回日志 (线程安全)
+            log.info("通知 [%s]: %s - %s", notif.level, notif.title, notif.body)
+            return False
+        return self._send_direct(notif)
+
+    def _send_direct(self, notif: Notification) -> bool:
+        """在主线程直接发送 (调用方保证已在主线程)。"""
         try:
             if self._available_method == "windows_toast":
                 return self._notify_windows(notif)

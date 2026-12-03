@@ -32,6 +32,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, overload
 
+# v4: row→model 转换函数已提取到 silo.core._mappers (集中 schema 演进点)
+from silo.core._mappers import (
+    row_to_contact,
+    row_to_feedback,
+    row_to_file,
+    row_to_run,
+    row_to_session,
+    row_to_todo,
+    row_to_weight,
+)
 from silo.core.models import (
     ChatWeight,
     Contact,
@@ -40,7 +50,6 @@ from silo.core.models import (
     FileStatus,
     Priority,
     RunRecord,
-    RunStatus,
     Session,
     Todo,
     TodoStatus,
@@ -242,6 +251,14 @@ class Repository:
             c.execute(
                 "CREATE INDEX IF NOT EXISTS idx_todos_due ON todos(due_at) WHERE due_at IS NOT NULL"
             )
+            # v3 迁移: feedback_rules 新增 sender_id 列 (发送人画像维度)
+            fb_cols = {row[1] for row in c.execute("PRAGMA table_info(feedback_rules)").fetchall()}
+            if "sender_id" not in fb_cols:
+                c.execute("ALTER TABLE feedback_rules ADD COLUMN sender_id TEXT DEFAULT ''")
+            c.execute(
+                "CREATE INDEX IF NOT EXISTS idx_feedback_sender "
+                "ON feedback_rules(sender_id, source_wxid) WHERE sender_id != ''"
+            )
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -355,8 +372,13 @@ class Repository:
         *,
         status: TodoStatus | Sequence[TodoStatus] | None = None,
         limit: int = 200,
+        include_deleted: bool = False,
     ) -> list[Todo]:
-        """列出待办。``status=None`` 表示全部。"""
+        """列出待办。
+
+        ``status=None`` 表示全部 (Phase 4: 默认排除 DELETED 软删除项,
+        除非 ``include_deleted=True``)。
+        """
         clauses: list[str] = []
         params: list[Any] = []
         if status is not None:
@@ -367,21 +389,29 @@ class Repository:
             placeholders = ",".join("?" * len(statuses))
             clauses.append(f"status IN ({placeholders})")
             params.extend(s.value for s in statuses)
+        elif not include_deleted:
+            # Phase 4: status=None 时默认隐藏软删除项
+            clauses.append("status != ?")
+            params.append(TodoStatus.DELETED.value)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         sql = f"SELECT * FROM todos{where} ORDER BY priority ASC, source_msg_ts DESC LIMIT ?"
         params.append(limit)
         with self._tx() as c:
             rows = c.execute(sql, params).fetchall()
-        return [_row_to_todo(r) for r in rows]
+        return [row_to_todo(r) for r in rows]
 
     def get_todo(self, todo_id: int) -> Todo | None:
         """按 id 取单条待办。"""
         with self._tx() as c:
             row = c.execute("SELECT * FROM todos WHERE id=?", (todo_id,)).fetchone()
-        return _row_to_todo(row) if row else None
+        return row_to_todo(row) if row else None
 
     def set_todo_status(self, todo_id: int, status: TodoStatus) -> None:
-        """更新待办状态 (自动设置 done_at)。"""
+        """更新待办状态 (自动设置 done_at)。
+
+        G2: 发布 TODOS_UPDATED 事件, 让托盘 badge 即时刷新 (原代码只在
+        调度器 tick 时刷新 badge, 用户标记 DONE 后 badge 要等 60min 才变)。
+        """
         now = time.time()
         done_at = now if status in {TodoStatus.DONE, TodoStatus.DISMISSED} else None
         with self._tx() as c:
@@ -395,6 +425,125 @@ class Repository:
                     "UPDATE todos SET status=?, updated_at=? WHERE id=?",
                     (status.value, now, todo_id),
                 )
+        # G2: 通知事件总线 (非阻塞, 失败不影响写库)
+        try:
+            from silo.core.events import EventType, get_event_bus
+
+            get_event_bus().publish(EventType.TODOS_UPDATED, todo_id=todo_id, status=status.value)
+        except Exception:
+            log.debug("TODOS_UPDATED 事件发布失败", exc_info=True)
+
+    def soft_delete_todo(self, todo_id: int) -> bool:
+        """Phase 4: 软删除待办 (status=DELETED, 数据保留可撤销)。
+
+        与硬删除的区别: 行保留在 todos 表, ``list_todos`` 默认不返回,
+        但 ``get_todo`` 仍可取到 (供"撤销删除"恢复)。
+
+        Returns:
+            True = 已标记删除; False = 待办不存在或已删除。
+        """
+        todo = self.get_todo(todo_id)
+        if todo is None or todo.status == TodoStatus.DELETED:
+            return False
+        self.set_todo_status(todo_id, TodoStatus.DELETED)
+        return True
+
+    def restore_todo(self, todo_id: int) -> bool:
+        """Phase 4: 恢复软删除的待办 (status=OPEN)。供"撤销删除"使用。"""
+        todo = self.get_todo(todo_id)
+        if todo is None or todo.status != TodoStatus.DELETED:
+            return False
+        self.set_todo_status(todo_id, TodoStatus.OPEN)
+        return True
+
+    def update_todo_fields(
+        self,
+        todo_id: int,
+        *,
+        title: str | None = None,
+        detail: str | None = None,
+        priority: int | None = None,
+        due_hint: str | None = None,
+        due_at: float | None = None,
+    ) -> bool:
+        """Phase 4: 更新待办可编辑字段 (供 TodoEditDialog 使用)。
+
+        只更新非 None 的字段。返回 True 表示找到并更新。
+
+        Args:
+            todo_id: 待办 id。
+            title: 新标题 (None 不改)。
+            detail: 新详情。
+            priority: 新优先级 (1=高/2=中/3=低)。
+            due_hint: 新截止提示文本。
+            due_at: 新截止时间戳 (None 清除截止; 与 due_hint 独立)。
+        """
+        sets: list[str] = []
+        params: list[Any] = []
+        if title is not None:
+            sets.append("title=?")
+            params.append(title)
+        if detail is not None:
+            sets.append("detail=?")
+            params.append(detail)
+        if priority is not None:
+            sets.append("priority=?")
+            params.append(priority)
+        if due_hint is not None:
+            sets.append("due_hint=?")
+            params.append(due_hint)
+        if due_at is not None:
+            sets.append("due_at=?")
+            params.append(due_at)
+        if not sets:
+            return self.get_todo(todo_id) is not None
+        sets.append("updated_at=?")
+        params.append(time.time())
+        params.append(todo_id)
+        with self._tx() as c:
+            cur = c.execute(f"UPDATE todos SET {', '.join(sets)} WHERE id=?", params)
+            affected = cur.rowcount
+        if affected:
+            try:
+                from silo.core.events import EventType, get_event_bus
+
+                get_event_bus().publish(EventType.TODOS_UPDATED, todo_id=todo_id)
+            except Exception:
+                log.debug("TODOS_UPDATED 事件发布失败", exc_info=True)
+        return bool(affected)
+
+    def update_todo_due(self, todo_id: int, due_at: float | None) -> None:
+        """更新待办的截止时间 (供 UI "推迟" 操作使用)。
+
+        Args:
+            todo_id: 待办 id。
+            due_at: 新的截止 Unix 秒; None=清除截止。
+        """
+        import time as _time
+
+        now = _time.time()
+        with self._tx() as c:
+            c.execute(
+                "UPDATE todos SET due_at=?, updated_at=? WHERE id=?",
+                (due_at, now, todo_id),
+            )
+        try:
+            from silo.core.events import EventType, get_event_bus
+
+            get_event_bus().publish(EventType.TODOS_UPDATED, todo_id=todo_id, action="postpone")
+        except Exception:
+            log.debug("TODOS_UPDATED 事件发布失败 (postpone)", exc_info=True)
+
+    def count_todos(self, *, status: TodoStatus | None = None) -> int:
+        """精确计数 (G2/G8: 原代码用 len(list_todos(limit=999)) 把 >999 的截断成 999)。"""
+        with self._tx() as c:
+            if status is None:
+                row = c.execute("SELECT COUNT(*) AS n FROM todos").fetchone()
+            else:
+                row = c.execute(
+                    "SELECT COUNT(*) AS n FROM todos WHERE status=?", (status.value,)
+                ).fetchone()
+            return int(row["n"]) if row else 0
 
     def upcoming_due_todos(
         self,
@@ -416,7 +565,19 @@ class Repository:
                 "ORDER BY due_at ASC LIMIT ?",
                 (now, now + within_seconds, limit),
             ).fetchall()
-        return [_row_to_todo(r) for r in rows]
+        return [row_to_todo(r) for r in rows]
+
+    def count_upcoming_due_todos(self, *, within_seconds: float = 86400) -> int:
+        """精确计数即将到期的 OPEN 待办。"""
+        now = time.time()
+        with self._tx() as c:
+            row = c.execute(
+                "SELECT COUNT(*) AS n FROM todos "
+                "WHERE status='open' AND due_at IS NOT NULL "
+                "AND due_at >= ? AND due_at <= ?",
+                (now, now + within_seconds),
+            ).fetchone()
+        return int(row["n"]) if row else 0
 
     def overdue_todos(self, *, limit: int = 50) -> list[Todo]:
         """查询已过期但 OPEN 的待办 (R1 新增)。"""
@@ -428,7 +589,18 @@ class Repository:
                 "ORDER BY due_at ASC LIMIT ?",
                 (now, limit),
             ).fetchall()
-        return [_row_to_todo(r) for r in rows]
+        return [row_to_todo(r) for r in rows]
+
+    def count_overdue_todos(self) -> int:
+        """精确计数已过期但仍 OPEN 的待办。"""
+        now = time.time()
+        with self._tx() as c:
+            row = c.execute(
+                "SELECT COUNT(*) AS n FROM todos "
+                "WHERE status='open' AND due_at IS NOT NULL AND due_at < ?",
+                (now,),
+            ).fetchone()
+        return int(row["n"]) if row else 0
 
     def age_stale_todos(self, stale_hours: int) -> int:
         """把超期 open 的待办标记 stale。返回标记数量。"""
@@ -476,12 +648,12 @@ class Repository:
     def get_contact(self, username: str) -> Contact | None:
         with self._tx() as c:
             row = c.execute("SELECT * FROM contacts WHERE username=?", (username,)).fetchone()
-        return _row_to_contact(row) if row else None
+        return row_to_contact(row) if row else None
 
     def all_contacts(self) -> dict[str, Contact]:
         with self._tx() as c:
             rows = c.execute("SELECT * FROM contacts").fetchall()
-        return {r["username"]: _row_to_contact(r) for r in rows}
+        return {r["username"]: row_to_contact(r) for r in rows}
 
     # ---- sessions ----
 
@@ -525,7 +697,7 @@ class Repository:
                 "ORDER BY window_end DESC, msg_count DESC",
                 (ts,),
             ).fetchall()
-        return [_row_to_session(r) for r in rows]
+        return [row_to_session(r) for r in rows]
 
     # ---- pending files ----
 
@@ -568,11 +740,29 @@ class Repository:
                 "SELECT * FROM pending_files WHERE status=? ORDER BY source_msg_ts DESC LIMIT ?",
                 (status.value, limit),
             ).fetchall()
-        return [_row_to_file(r) for r in rows]
+        return [row_to_file(r) for r in rows]
+
+    def count_pending_files(self, *, status: FileStatus | None = FileStatus.PENDING) -> int:
+        """精确计数待处理文件。``status=None`` 表示全部文件记录。"""
+        with self._tx() as c:
+            if status is None:
+                row = c.execute("SELECT COUNT(*) AS n FROM pending_files").fetchone()
+            else:
+                row = c.execute(
+                    "SELECT COUNT(*) AS n FROM pending_files WHERE status=?",
+                    (status.value,),
+                ).fetchone()
+        return int(row["n"]) if row else 0
 
     def set_file_status(self, file_id: int, status: FileStatus) -> None:
         with self._tx() as c:
             c.execute("UPDATE pending_files SET status=? WHERE id=?", (status.value, file_id))
+        try:
+            from silo.core.events import EventType, get_event_bus
+
+            get_event_bus().publish(EventType.FILES_UPDATED, file_id=file_id, status=status.value)
+        except Exception:
+            log.debug("FILES_UPDATED 事件发布失败", exc_info=True)
 
     # ---- messages_seen ----
 
@@ -631,7 +821,7 @@ class Repository:
             rows = c.execute(
                 "SELECT * FROM run_log ORDER BY started_at DESC LIMIT ?", (limit,)
             ).fetchall()
-        return [_row_to_run(r) for r in rows]
+        return [row_to_run(r) for r in rows]
 
     # ---- chat weights (反馈学习) ----
 
@@ -648,7 +838,7 @@ class Repository:
     def get_all_chat_weights(self) -> dict[str, ChatWeight]:
         with self._tx() as c:
             rows = c.execute("SELECT * FROM chat_weights").fetchall()
-        return {r["username"]: _row_to_weight(r) for r in rows}
+        return {r["username"]: row_to_weight(r) for r in rows}
 
     def upsert_chat_weight(self, weight: ChatWeight) -> None:
         now = time.time()
@@ -719,16 +909,31 @@ class Repository:
 
     # ---- feedback rules ----
 
-    def add_feedback(self, *, source_wxid: str, text_pattern: str, action: str) -> None:
-        """记录反馈 (忽略/完成)。相同模式 count++。"""
+    def add_feedback(
+        self,
+        *,
+        source_wxid: str,
+        text_pattern: str,
+        action: str,
+        sender_id: str = "",
+    ) -> None:
+        """记录反馈 (忽略/完成)。相同模式 count++。
+
+        Args:
+            source_wxid: 会话 wxid。
+            text_pattern: 归一化的文本模式。
+            action: "dismiss" 或 "done"。
+            sender_id: 发送人 id (v3 新增, 用于发送人画像)。空表示未提供。
+        """
         now = time.time()
         with self._tx() as c:
             c.execute(
-                "INSERT INTO feedback_rules(source_wxid,text_pattern,action,"
-                "count,created_at,updated_at) VALUES(?,?,?,?,?,?) "
+                "INSERT INTO feedback_rules(source_wxid,sender_id,text_pattern,action,"
+                "count,created_at,updated_at) VALUES(?,?,?,?,?,?,?) "
                 "ON CONFLICT(source_wxid,text_pattern,action) DO UPDATE SET "
-                "count=count+1, updated_at=excluded.updated_at",
-                (source_wxid, text_pattern, action, 1, now, now),
+                "count=count+1, updated_at=excluded.updated_at, "
+                "sender_id=excluded.sender_id",
+                (source_wxid, sender_id, text_pattern, action, 1, now, now),
             )
 
     def get_feedback_rules(self, source_wxid: str = "") -> list[FeedbackRule]:
@@ -741,7 +946,7 @@ class Repository:
                 ).fetchall()
             else:
                 rows = c.execute("SELECT * FROM feedback_rules").fetchall()
-        return [_row_to_feedback(r) for r in rows]
+        return [row_to_feedback(r) for r in rows]
 
     def get_dismiss_patterns(self, source_wxid: str = "") -> set[str]:
         """获取被忽略的文本模式集合。"""
@@ -749,122 +954,43 @@ class Repository:
             r.text_pattern for r in self.get_feedback_rules(source_wxid) if r.action == "dismiss"
         }
 
+    def get_sender_feedback_stats(
+        self, sender_id: str, source_wxid: str = ""
+    ) -> dict[str, int]:
+        """查询某发送人的反馈统计 (dismiss/done 计数)。
 
-# ---------------------------------------------------------------------------
-# Row -> Model 转换 (集中一处, 便于 schema 演进)
-# ---------------------------------------------------------------------------
+        用于发送人画像 (trust_score 计算), 让 importance 层能对低可信
+        发送人的消息降权。
 
+        Args:
+            sender_id: 发送人 id。
+            source_wxid: 可选, 限定会话; 空则跨所有会话聚合。
 
-def _row_to_todo(row: sqlite3.Row) -> Todo:
-    # v2: 新列可能不存在 (老库未迁移完); 用 row.keys() 防御
-    keys = set(row.keys())
-    return Todo(
-        id=row["id"],
-        fingerprint=row["fingerprint"],
-        title=row["title"],
-        detail=row["detail"] or "",
-        source_chat=row["source_chat"] or "",
-        source_wxid=row["source_wxid"] or "",
-        source_sender=row["source_sender"] or "",
-        source_sender_id=row["source_sender_id"] if "source_sender_id" in keys else "",
-        extracted_from_msg_fp=(
-            row["extracted_from_msg_fp"] if "extracted_from_msg_fp" in keys else ""
-        ),
-        source_msg_ts=row["source_msg_ts"] or 0,
-        priority=Priority(row["priority"]),
-        due_hint=row["due_hint"] or "",
-        due_at=row["due_at"] if "due_at" in keys else None,
-        status=TodoStatus(row["status"]),
-        confidence=row["confidence"] if "confidence" in keys else 1.0,
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-        done_at=row["done_at"],
-    )
-
-
-def _row_to_contact(row: sqlite3.Row) -> Contact:
-    return Contact(
-        username=row["username"],
-        display=row["display"] or "",
-        nickname=row["nickname"] or "",
-        remark=row["remark"] or "",
-        is_group=bool(row["is_group"]),
-        updated_at=row["updated_at"],
-    )
-
-
-def _row_to_session(row: sqlite3.Row) -> Session:
-    return Session(
-        id=row["id"],
-        window_start=row["window_start"],
-        window_end=row["window_end"],
-        source_wxid=row["source_wxid"],
-        source_chat=row["source_chat"] or "",
-        is_group=bool(row["is_group"]),
-        msg_count=row["msg_count"] or 0,
-        sender_count=row["sender_count"] or 0,
-        snippet=row["snippet"] or "",
-        created_at=row["created_at"],
-    )
-
-
-def _row_to_file(row: sqlite3.Row) -> FileItem:
-    return FileItem(
-        id=row["id"],
-        fingerprint=row["fingerprint"],
-        file_name=row["file_name"] or "",
-        file_size=row["file_size"] or 0,
-        sender=row["sender"] or "",
-        source_chat=row["source_chat"] or "",
-        source_wxid=row["source_wxid"] or "",
-        source_msg_ts=row["source_msg_ts"] or 0,
-        status=FileStatus(row["status"]),
-        created_at=row["created_at"],
-    )
-
-
-def _row_to_weight(row: sqlite3.Row) -> ChatWeight:
-    return ChatWeight(
-        username=row["username"],
-        display=row["display"] or "",
-        is_group=bool(row["is_group"]),
-        weight=row["weight"],
-        dismiss_count=row["dismiss_count"] or 0,
-        done_count=row["done_count"] or 0,
-        updated_at=row["updated_at"],
-    )
-
-
-def _row_to_feedback(row: sqlite3.Row) -> FeedbackRule:
-    return FeedbackRule(
-        id=row["id"],
-        source_wxid=row["source_wxid"] or "",
-        text_pattern=row["text_pattern"],
-        action=row["action"],
-        count=row["count"] or 1,
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-    )
-
-
-def _row_to_run(row: sqlite3.Row) -> RunRecord:
-    status_str = (
-        row["run_status"] if "run_status" in row.keys() else ("ok" if row["ok"] else "failed")  # noqa: SIM118
-    )
-    return RunRecord(
-        id=row["id"],
-        started_at=row["started_at"],
-        finished_at=row["finished_at"],
-        ok=bool(row["ok"]),
-        status=RunStatus(status_str),
-        window_start=row["window_start"],
-        window_end=row["window_end"],
-        msgs_fetched=row["msgs_fetched"] or 0,
-        todos_added=row["todos_added"] or 0,
-        files_added=row["files_added"] or 0,
-        errors=row["errors"] or "",
-        note=row["note"] or "",
-    )
+        Returns:
+            ``{"dismiss": int, "done": int}``。
+        """
+        if not sender_id:
+            return {"dismiss": 0, "done": 0}
+        with self._tx() as c:
+            if source_wxid:
+                rows = c.execute(
+                    "SELECT action, COALESCE(SUM(count), 0) AS total FROM feedback_rules "
+                    "WHERE sender_id=? AND source_wxid=? GROUP BY action",
+                    (sender_id, source_wxid),
+                ).fetchall()
+            else:
+                rows = c.execute(
+                    "SELECT action, COALESCE(SUM(count), 0) AS total FROM feedback_rules "
+                    "WHERE sender_id=? GROUP BY action",
+                    (sender_id,),
+                ).fetchall()
+        result = {"dismiss": 0, "done": 0}
+        for row in rows:
+            action = row["action"] if "action" in row else row[0]
+            total = row["total"] if "total" in row else row[1]
+            if action in result:
+                result[action] = int(total or 0)
+        return result
 
 
 __all__ = ["Repository"]

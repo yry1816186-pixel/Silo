@@ -37,6 +37,20 @@ def test_relative_days(now_wed_morning: datetime) -> None:
 
 
 @pytest.mark.unit
+def test_common_morning_evening_aliases(now_wed_morning: datetime) -> None:
+    """今晚/明早 这类口语表达也能解析。"""
+    ts, _ = parse_due_date("今晚8点提交", now=now_wed_morning)
+    assert ts is not None
+    parsed = datetime.fromtimestamp(ts, tz=ZoneInfo("Asia/Shanghai"))
+    assert (parsed.day, parsed.hour, parsed.minute) == (17, 20, 0)
+
+    ts, _ = parse_due_date("明早9点提醒我", now=now_wed_morning)
+    assert ts is not None
+    parsed = datetime.fromtimestamp(ts, tz=ZoneInfo("Asia/Shanghai"))
+    assert (parsed.day, parsed.hour, parsed.minute) == (18, 9, 0)
+
+
+@pytest.mark.unit
 def test_next_week(now_wed_morning: datetime) -> None:
     """下周五 解析为下周的周五。"""
     ts, matched = parse_due_date("下周五前提交", now=now_wed_morning)
@@ -48,12 +62,54 @@ def test_next_week(now_wed_morning: datetime) -> None:
 
 
 @pytest.mark.unit
+def test_week_prefixes(now_wed_morning: datetime) -> None:
+    """下下周/这周 语义必须区分, 避免截止时间错一周。"""
+    ts, _ = parse_due_date("下下周五前提交", now=now_wed_morning)
+    assert ts is not None
+    parsed = datetime.fromtimestamp(ts, tz=ZoneInfo("Asia/Shanghai"))
+    assert (parsed.month, parsed.day) == (7, 3)
+
+    ts, _ = parse_due_date("这周二前提交", now=now_wed_morning)
+    assert ts is not None
+    parsed = datetime.fromtimestamp(ts, tz=ZoneInfo("Asia/Shanghai"))
+    assert (parsed.month, parsed.day) == (6, 16)
+
+
+@pytest.mark.unit
 def test_absolute_date(now_wed_morning: datetime) -> None:
     """绝对日期 3月15日 解析正确。"""
     ts, _ = parse_due_date("请在 3月15日 提交", now=now_wed_morning)
     assert ts is not None
     parsed = datetime.fromtimestamp(ts, tz=ZoneInfo("Asia/Shanghai"))
     assert (parsed.month, parsed.day) == (3, 15)
+    assert (parsed.hour, parsed.minute) == (0, 0)
+
+
+@pytest.mark.unit
+def test_absolute_date_does_not_leak_into_time(now_wed_morning: datetime) -> None:
+    """日期里的月/日数字不能被误判成小时。"""
+    ts, _ = parse_due_date("3月15日提交季度报告", now=now_wed_morning)
+    assert ts is not None
+    parsed = datetime.fromtimestamp(ts, tz=ZoneInfo("Asia/Shanghai"))
+    assert (parsed.month, parsed.day, parsed.hour, parsed.minute) == (3, 15, 0, 0)
+
+
+@pytest.mark.unit
+def test_absolute_date_with_explicit_time(now_wed_morning: datetime) -> None:
+    """日期后带明确时间时才叠加小时分钟。"""
+    ts, _ = parse_due_date("3月15日14:30提交", now=now_wed_morning)
+    assert ts is not None
+    parsed = datetime.fromtimestamp(ts, tz=ZoneInfo("Asia/Shanghai"))
+    assert (parsed.month, parsed.day, parsed.hour, parsed.minute) == (3, 15, 14, 30)
+
+
+@pytest.mark.unit
+def test_relative_day_ignores_plain_version_number(now_wed_morning: datetime) -> None:
+    """相对日期后的普通数字不是时间。"""
+    ts, _ = parse_due_date("明天更新第3版", now=now_wed_morning)
+    assert ts is not None
+    parsed = datetime.fromtimestamp(ts, tz=ZoneInfo("Asia/Shanghai"))
+    assert (parsed.day, parsed.hour, parsed.minute) == (18, 0, 0)
 
 
 @pytest.mark.unit

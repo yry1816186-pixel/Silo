@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from silo.llm.eval import (
+    DEFAULT_DATASET,
     EvalCase,
     EvalReport,
     evaluate_all,
@@ -36,6 +37,15 @@ def dataset_file(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     return data
+
+
+@pytest.mark.unit
+def test_default_dataset_is_packaged() -> None:
+    """默认 golden set 是包内资源, 安装 wheel 后也应可用。"""
+    cases = load_dataset(DEFAULT_DATASET)
+    assert DEFAULT_DATASET.is_file()
+    assert len(cases) >= 10
+    assert any(case.expected_todos for case in cases)
 
 
 @pytest.mark.unit
