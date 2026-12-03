@@ -7,7 +7,6 @@
 把聊天流里真正要你处理的事捞出来——待办、待收的文件、需要回的话。
 推理在你自己的机器上完成，消息内容不出本机。
 
-[![CI](https://github.com/yry1816186-pixel/Silo/actions/workflows/ci.yml/badge.svg)](https://github.com/yry1816186-pixel/Silo/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 
@@ -23,6 +22,7 @@
 - 没有外部用户，没有遥测，没有云端服务。
 - 已实现：数据源插件化、LLM 网关（错误分类 / 重试 / token 预算 / PII 脱敏 / prompt 版本化）、桌面端（悬浮窗、托盘、原生通知、设置向导）、本地 SQLite 存储、反馈学习。
 - 未实现：邮件与 IM 数据源、macOS/Linux 安装包、移动端。
+- 测试在本机可跑（`pytest` / `ruff`）；GitHub Actions 矩阵当前未全绿，所以这里不放构建徽章。
 
 ## 它解决什么问题
 
